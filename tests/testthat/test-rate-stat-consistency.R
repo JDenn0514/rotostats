@@ -216,3 +216,39 @@ test_that("sgp() zero-playing-time warning ignores the other side", {
   proj$IP[proj$PLAYER_ID == "p1"] <- 0
   expect_warning(run(proj), class = "rotostats_warning_zero_playing_time")
 })
+
+test_that("rate-stat SGP blends a player into one team's pool", {
+  # An average team: 9 pitchers x 150 IP x 4.00 ERA = 1350 IP and 600 ER.
+  # The scored pitcher has 149 IP, so he is just outside the pool.
+  era_sgp <- function(n_teams, n_pool = n_teams * 9L) {
+    proj <- data.frame(
+      ERA = c(rep(4, n_pool), 2.5),
+      IP = c(rep(150, n_pool), 149),
+      AB = 0
+    )
+    cfg <- league_config(
+      n_teams = n_teams, roster_slots = c(C = 1L), pitcher_slots = 9L,
+      batting_categories = "HR", pitcher_categories = "ERA"
+    )
+    hist <- list(team_season = data.frame(
+      YEAR = 2025L, TEAM_ID = c("a", "b"), ERA = 4, IP = 1350, AB = 5500
+    ))
+    out <- suppressMessages(
+      sgp(proj, rate_denoms("ERA"), hist, league_config = cfg)
+    )
+    out$sgp_ERA[n_pool + 1L]
+  }
+  expected <- (4 - 9 * (600 + 2.5 * 149 / 9) / (1350 + 149)) / 0.01
+  expect_equal(era_sgp(12L), expected)
+  # one player's effect on one team does not depend on league size
+  expect_equal(era_sgp(8L), expected)
+})
+
+test_that("a short projection list still implies a full team's volume", {
+  # 12 teams x 9 slots = 108 pitchers rostered, but only 20 projected
+  pool <- .team_pool(data.frame(IP = rep(150, 20)), "IP", 108L, 12L)
+  expect_equal(pool$denom_total, 9 * 150)
+  full <- .team_pool(data.frame(IP = rep(150, 200)), "IP", 108L, 12L)
+  expect_equal(full$team_share, 1 / 12)
+  expect_equal(full$denom_total, 9 * 150)
+})

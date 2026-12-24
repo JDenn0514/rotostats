@@ -36,15 +36,17 @@
 #' entries with `pool_type = "pitcher"`) or top-`pool_size_b` batters (for
 #' entries with `pool_type = "batter"`) by the registry's `denominator_col`.
 #' Pool sizes come from `pool_sizes(league_config)` and therefore reflect
-#' the league's roster structure.
+#' the league's roster structure. The pool is then scaled to one average
+#' team, because SGP denominators measure gaps between teams.
 #'
 #' For each scored rate stat c with registry entry f the per-player formula
 #' is:
 #'
 #' \preformatted{
 #'   player_num = f$numerator_fn(projections[[c]], projections[[f$denominator_col]])
-#'   pool_num   = sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
-#'   pool_denom = sum( pool[[f$denominator_col]] )
+#'   team_share = slots_per_team / players_in_pool
+#'   pool_num   = team_share * sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
+#'   pool_denom = team_share * sum( pool[[f$denominator_col]] )
 #'   blended    = (pool_num + player_num) * f$scale / (pool_denom + player_denom)
 #'   SGP[i, c]  = ( baseline_c - blended ) / denominators[c]    if f$direction == "inverse"
 #'             or ( blended - baseline_c ) / denominators[c]    if f$direction == "standard"
@@ -607,10 +609,9 @@ sgp <- function(
       } else {
         pool_size_b
       }
-      sort_rows <- order(projections[[key]], decreasing = TRUE)
-      pool_df <- projections[head(sort_rows, pool_size), , drop = FALSE]
-      denom_total <- sum(pool_df[[key]], na.rm = TRUE)
-      pool_meta[[key]] <- list(players = pool_df, denom_total = denom_total)
+      pool_meta[[key]] <- .team_pool(
+        projections, key, pool_size, league_config$n_teams
+      )
     }
 
     players_df <- pool_meta[[key]]$players
@@ -622,7 +623,7 @@ sgp <- function(
       pool_num[[cat]] <- sum(
         f$numerator_fn(players_df[[src_col]], players_df[[key]]),
         na.rm = TRUE
-      )
+      ) * pool_meta[[key]]$team_share
     } else {
       pool_num[[cat]] <- 0
     }
@@ -642,17 +643,16 @@ sgp <- function(
       if (!(child_name %in% names(projections)) ||
           !(denom_col %in% names(projections))) next
       if (is.null(pool_meta[[denom_col]])) {
-        sort_rows   <- order(projections[[denom_col]], decreasing = TRUE)
-        pool_df     <- projections[head(sort_rows, pool_size), , drop = FALSE]
-        denom_total <- sum(pool_df[[denom_col]], na.rm = TRUE)
-        pool_meta[[denom_col]] <- list(players = pool_df, denom_total = denom_total)
+        pool_meta[[denom_col]] <- .team_pool(
+          projections, denom_col, pool_size, league_config$n_teams
+        )
       }
       if (is.null(baselines[[child_name]])) {
         pool_df      <- pool_meta[[denom_col]]$players
         num_total    <- sum(
           child$numerator_fn(pool_df[[child_name]], pool_df[[denom_col]]),
           na.rm = TRUE
-        )
+        ) * pool_meta[[denom_col]]$team_share
         denom_total  <- pool_meta[[denom_col]]$denom_total
         baselines[[child_name]] <- num_total * child$scale / denom_total
       }
@@ -823,6 +823,32 @@ sgp <- function(
 }
 
 # ---------------------------------------------------------------------------
+# .team_pool() — average team's playing-time pool
+# ---------------------------------------------------------------------------
+
+# Select the league-wide pool (top `pool_size` players by `volume_col`) and
+# scale it to one average team. SGP denominators are gaps between teams, so a
+# player's marginal effect must be measured on a single team's rate.
+#
+# team_share is slots-per-team / players-in-pool: 1 / n_teams when the pool is
+# full, and still a full team's volume when fewer players are projected.
+#
+# Returns: list(players, team_share, denom_total); denom_total is per team.
+#' @noRd
+.team_pool <- function(projections, volume_col, pool_size, n_teams) {
+  top <- head(order(projections[[volume_col]], decreasing = TRUE), pool_size)
+  players <- projections[top, , drop = FALSE]
+  volume <- players[[volume_col]]
+  n_players <- sum(!is.na(volume) & volume > 0)
+  team_share <- if (n_players > 0L) (pool_size / n_teams) / n_players else 0
+  list(
+    players = players,
+    team_share = team_share,
+    denom_total = sum(volume, na.rm = TRUE) * team_share
+  )
+}
+
+# ---------------------------------------------------------------------------
 # .compute_multicomponent_sgp() — internal helper for OPS-style rate stats
 # ---------------------------------------------------------------------------
 
@@ -868,7 +894,7 @@ sgp <- function(
     num_total   <- sum(child$numerator_fn(
       pool_df[[child_name]],
       pool_df[[denom_col]]
-    ), na.rm = TRUE)
+    ), na.rm = TRUE) * pool_meta[[denom_col]]$team_share
 
     blended  <- (num_total + player_num) * child$scale /
                   (denom_total + player_denom)

@@ -1136,7 +1136,9 @@ test_that("user override: custom rate stat with PA denominator computes sgp colu
       ERA = rep(4.0, 4L),
       WHIP = rep(1.25, 4L),
       AVG = c(0.260, 0.265, 0.258, 0.262),
-      MYSTAT = c(0.330, 0.340, 0.325, 0.335),
+      # equal to the projection pool's PA-weighted mean, so that SGP signs
+      # reflect each player's rate relative to the pool
+      MYSTAT = rep(weighted.mean(c(0.360, 0.310), c(620, 560)), 4L),
       IP = rep(1400L, 4L),
       AB = rep(5500L, 4L),
       PA = rep(6200L, 4L),

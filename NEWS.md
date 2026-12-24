@@ -72,6 +72,13 @@
   column (`OBP`, `OPS`) are no longer `NA` for every player, and category
   names containing `%` no longer cause an error.
 
+* `sgp()` and `par()`: rate stats are now blended into one average team's
+  playing time instead of the whole league's. SGP denominators measure gaps
+  between teams, so the old league-sized pool understated the spread in
+  ERA, WHIP, AVG, and other rate-stat contributions by roughly a factor of
+  `n_teams`. Rate-stat SGP and PAR, and therefore `total_sgp` and
+  `total_par`, change substantially.
+
 * `sgp()`: the OPS baseline mixed a numerator over all projected players with
   a denominator over the player pool only, distorting `sgp_OPS`. Both now use
   the pool.

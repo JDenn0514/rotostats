@@ -122,15 +122,17 @@ Pool constants are derived once from the top-\code{pool_size_p} pitchers (for
 entries with \code{pool_type = "pitcher"}) or top-\code{pool_size_b} batters (for
 entries with \code{pool_type = "batter"}) by the registry's \code{denominator_col}.
 Pool sizes come from \code{pool_sizes(league_config)} and therefore reflect
-the league's roster structure.
+the league's roster structure. The pool is then scaled to one average
+team, because SGP denominators measure gaps between teams.
 
 For each scored rate stat c with registry entry f the per-player formula
 is:
 
 \preformatted{
   player_num = f$numerator_fn(projections[[c]], projections[[f$denominator_col]])
-  pool_num   = sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
-  pool_denom = sum( pool[[f$denominator_col]] )
+  team_share = slots_per_team / players_in_pool
+  pool_num   = team_share * sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
+  pool_denom = team_share * sum( pool[[f$denominator_col]] )
   blended    = (pool_num + player_num) * f$scale / (pool_denom + player_denom)
   SGP[i, c]  = ( baseline_c - blended ) / denominators[c]    if f$direction == "inverse"
             or ( blended - baseline_c ) / denominators[c]    if f$direction == "standard"
