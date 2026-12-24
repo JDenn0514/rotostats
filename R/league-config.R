@@ -24,7 +24,7 @@ VALID_PITCHER_SLOT_NAMES <- c("SP", "RP")
 VALID_LEAGUE_TYPES <- c("mixed", "AL", "NL")
 
 #' @noRd
-VALID_KEEPER_METHODS <- c("pool_shrink", "salary_adjust", "none")
+VALID_KEEPER_METHODS <- c("salary_adjust", "none")
 
 # ---------------------------------------------------------------------------
 # Main constructor
@@ -77,11 +77,20 @@ VALID_KEEPER_METHODS <- c("pool_shrink", "salary_adjust", "none")
 #' @param budget_split Numeric in `(0, 1)`. Fraction of the total league
 #'   budget devoted to batters. Default `0.60`. Calibrate from spending
 #'   history with `calibrate_budget_split()`.
-#' @param keeper Controls keeper handling. `FALSE` (default) = redraft;
-#'   `TRUE` = keeper league with default settings
-#'   (`method = "pool_shrink"`, `keeper_col = "is_keeper"`,
-#'   `salary_col = NULL`); or an explicit named list with those fields plus
-#'   `is_keeper = TRUE`.
+#' @param keeper Controls keeper handling in [dollar_values()]. `FALSE`
+#'   (default) = redraft; `TRUE` = keeper league with
+#'   `method = "salary_adjust"` and `salary_col = "salary"`; or a named list
+#'   with
+#'   \describe{
+#'     \item{`is_keeper`}{`TRUE`. Required.}
+#'     \item{`method`}{`"salary_adjust"` reprices the players still up for
+#'       auction, see [adjust_keeper_inflation()]; `"none"` only marks the
+#'       keepers. Required.}
+#'     \item{`salary_col`}{Column of the `keepers` table that holds contract
+#'       salaries. Default `"salary"`.}
+#'     \item{`keeper_col`}{Optional name of a yes/no keeper flag. Not used by
+#'       `dollar_values()`.}
+#'   }
 #'
 #' @return An S3 object of class `c("league_config", "list")` with the
 #'   resolved and validated settings.
@@ -439,9 +448,9 @@ resolve_keeper <- function(keeper) {
   if (isTRUE(keeper)) {
     return(list(
       is_keeper = TRUE,
-      method = "pool_shrink",
+      method = "salary_adjust",
       keeper_col = "is_keeper",
-      salary_col = NULL
+      salary_col = "salary"
     ))
   }
 
@@ -452,7 +461,7 @@ resolve_keeper <- function(keeper) {
     )
   }
 
-  required <- c("is_keeper", "method", "keeper_col")
+  required <- c("is_keeper", "method")
   missing <- setdiff(required, names(keeper))
   if (length(missing) > 0L) {
     cli::cli_abort(
@@ -464,29 +473,30 @@ resolve_keeper <- function(keeper) {
     )
   }
 
-  if (!(keeper$method %in% VALID_KEEPER_METHODS)) {
+  if (!isTRUE(keeper$method %in% VALID_KEEPER_METHODS)) {
     cli::cli_abort(
       "{.arg keeper$method} must be one of {.val {VALID_KEEPER_METHODS}}; got {.val {keeper$method}}.",
       class = "rotostats_error_invalid_keeper_config"
     )
   }
 
+  if (is.null(keeper$salary_col)) {
+    keeper$salary_col <- "salary"
+  }
   if (
-    identical(keeper$method, "salary_adjust") &&
-      (is.null(keeper$salary_col) || !nzchar(keeper$salary_col))
+    !rlang::is_string(keeper$salary_col) ||
+      is.na(keeper$salary_col) ||
+      !nzchar(keeper$salary_col)
   ) {
     cli::cli_abort(
       c(
-        "{.arg keeper$salary_col} is required when {.code method = \"salary_adjust\"}.",
-        "i" = "Specify the projections column holding keeper contract salaries."
+        "{.arg keeper$salary_col} must be a single column name.",
+        "i" = "It names the column of the {.arg keepers} table that holds contract salaries."
       ),
       class = "rotostats_error_missing_keeper_salary_col"
     )
   }
 
-  if (is.null(keeper$salary_col)) {
-    keeper["salary_col"] <- list(NULL)
-  }
   keeper
 }
 

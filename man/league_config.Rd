@@ -62,11 +62,20 @@ Default \code{260L}.}
 budget devoted to batters. Default \code{0.60}. Calibrate from spending
 history with \code{calibrate_budget_split()}.}
 
-\item{keeper}{Controls keeper handling. \code{FALSE} (default) = redraft;
-\code{TRUE} = keeper league with default settings
-(\code{method = "pool_shrink"}, \code{keeper_col = "is_keeper"},
-\code{salary_col = NULL}); or an explicit named list with those fields plus
-\code{is_keeper = TRUE}.}
+\item{keeper}{Controls keeper handling in \code{\link[=dollar_values]{dollar_values()}}. \code{FALSE}
+(default) = redraft; \code{TRUE} = keeper league with
+\code{method = "salary_adjust"} and \code{salary_col = "salary"}; or a named list
+with
+\describe{
+\item{\code{is_keeper}}{\code{TRUE}. Required.}
+\item{\code{method}}{\code{"salary_adjust"} reprices the players still up for
+auction, see \code{\link[=adjust_keeper_inflation]{adjust_keeper_inflation()}}; \code{"none"} only marks the
+keepers. Required.}
+\item{\code{salary_col}}{Column of the \code{keepers} table that holds contract
+salaries. Default \code{"salary"}.}
+\item{\code{keeper_col}}{Optional name of a yes/no keeper flag. Not used by
+\code{dollar_values()}.}
+}}
 }
 \value{
 An S3 object of class \code{c("league_config", "list")} with the

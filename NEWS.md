@@ -80,6 +80,12 @@
   `` `so/bb` ``. Strikeout stats come under both `k` and `so` spellings, so
   leagues scoring `K` no longer have to copy `so`.
 
+* `league_config()`: the keeper method `"pool_shrink"` is gone. Use
+  `"salary_adjust"`, now what `keeper = TRUE` means, with salaries in a
+  `salary` column. In a list, `salary_col` defaults to `"salary"` and
+  `keeper_col` is optional. `salary_col` names a column of the `keepers`
+  table, not of the projections.
+
 * `httr2` 1.1.0 or later is required; `get_projections()` already failed with
   older versions.
 
@@ -95,6 +101,11 @@
   `n_teams * budget`. Pass a list to price several methods side by side,
   `include_cat = TRUE` to attribute prices to categories, and `pivot = TRUE`
   for one row per player and method.
+
+* `adjust_keeper_inflation()`, or the `keepers` argument of `dollar_values()`,
+  reprices the open players of a keeper league for the money left after
+  keeper salaries, and reports each keeper's surplus. The sides of a two-way
+  player are kept separately.
 
 ## Bug fixes
 

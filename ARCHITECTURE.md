@@ -31,6 +31,7 @@ graph TD
         ZAR["zar()"]
         PVM["pvm()"]
         DV["dollar_values()"]
+        AKI["adjust_keeper_inflation()"]
         W["Weight constructors\nflat / linear_decay / exp_decay"]
         YW["Year-window helpers\nafter / before / between / last"]
         CS["cal / cal_spec"]
@@ -151,6 +152,7 @@ graph TD
     ZAR -.-> DV
     PVM -.-> DV
     LC -.-> DV
+    DV --> AKI
 
     style IC fill:#1e90ff,stroke:#1565c0,color:#fff
     style IC_FN fill:#1e90ff,stroke:#1565c0,color:#fff
@@ -657,6 +659,7 @@ graph TD
 | `R/valuation-output.R` — `.valuation_output()` | Builds the shared output tibble for `sgp()`, `zaa()`, `zar()`, `par()`, `pvm()`; see `?valuation_output` |
 | `R/par.R` — `par()` | Per-player PAR (Points Above Replacement) in SGP units; delegates all SGP computation to `sgp()`, subtracts position-specific replacement SGP, applies band calibration check | `sgp.R`, `replacement.R` (produces `replacement` arg), `cli`, `stats` | No |
 | `R/dollar-values.R` — `dollar_values()` | Auction prices from `par()`, `zar()`, and `pvm()` output; divides each side's budget in proportion to positive value, $1 minimum; see the Dollar Values section | `valuation-output.R` (layout), `league-config.R`, `cli`, `tibble` | **YES — new file** |
+| `R/keeper-inflation.R` — `adjust_keeper_inflation()` | Marks keepers and reprices open players for the money left after keeper salaries; called by `dollar_values(keepers = )` | `dollar-values.R`, `league-config.R`, `cli` | **YES — new file** |
 | `R/replacement.R` — `replacement_level()` | Per-position replacement-level estimator; boundary-band + state-hash cycle detection loop | `replacement_internal.R`, `replacement_params.R`, `league-config.R`, `sgp.R`, `cli`, `checkmate`, `rlang`, `stats`, `stringi` | No |
 | `R/replacement.R` — `replacement_from_prices()` | Price-based replacement estimator; no projections or band computation | `replacement_internal.R`, `cli`, `checkmate`, `rlang`, `stringi` | No |
 | `R/replacement_internal.R` — `format_replacement_output()` | Constructs the 7-element output list; called by both exported functions | Base R | No |
@@ -1170,7 +1173,9 @@ Row order matches `attr(replacement, "projections")` exactly.
 `dollar_values()` turns above-replacement valuations into auction prices. It is
 the last step of the valuation pipeline and reads only the shared layout
 (`?valuation_output`) and `league_config()`; it never sees the projections or
-the `replacement_level()` object.
+the `replacement_level()` object. `adjust_keeper_inflation()` reprices its
+output for the auction that remains once keepers are off the board;
+`dollar_values(keepers = )` calls it before reshaping.
 
 ### Calculation
 
@@ -1185,8 +1190,10 @@ graph TD
     S1 --> PRICE["per side: $1 per rostered row +\nrest x value / sum(value), value >= 0\nunrostered rows: $0"]
     S2 --> PRICE
     PRICE --> CAT["include_cat: split price by\npositive category value"]
+    PRICE --> KEEP["keepers: adjust_keeper_inflation()\nopen price = 1 + (price - 1) x mult\nmult = money above $1 left / excess of open prices"]
     PRICE --> OUT["wide tibble, or long with pivot"]
     CAT --> OUT
+    KEEP --> OUT
 ```
 
 ### Invariants
@@ -1200,14 +1207,18 @@ graph TD
   priced separately.
 - `rostered` comes from `replacement_level()`, so the priced pool is the same
   for every method.
+- With keepers, open players' adjusted prices plus every keeper salary sum to
+  the budget, including salaries of keepers who are not rostered or have no
+  row. No open rostered player costs less than $1.
 
 ### Cross-References
 
 | Surface | Location |
 |---|---|
-| Implementation | `R/dollar-values.R` |
+| Implementation | `R/dollar-values.R`, `R/keeper-inflation.R` |
+| Keeper settings | `league_config(keeper = )` in `R/league-config.R` |
 | Spec, with the reasoning and known limits | `specs/spec-dollar-values.md` |
-| Unit tests | `tests/testthat/test-dollar-values.R`, `tests/testthat/helper-dollar-fixtures.R` |
+| Unit tests | `tests/testthat/test-dollar-values.R`, `tests/testthat/test-keeper-inflation.R`, `tests/testthat/helper-dollar-fixtures.R` |
 | Error/warning class registry | `plans/error-messages.md` |
 
 ---

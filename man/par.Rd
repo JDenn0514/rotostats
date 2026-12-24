@@ -164,6 +164,7 @@ head(result)
 \code{\link{sgp_denominators}} for calibrating the \code{denominators} input.
 
 Other valuation: 
+\code{\link{adjust_keeper_inflation}()},
 \code{\link{dollar_values}()},
 \code{\link{pvm}()},
 \code{\link{valuation_output}},

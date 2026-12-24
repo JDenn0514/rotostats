@@ -36,12 +36,19 @@ VALUATION_UNITS <- list(
 #' near replacement, so treat the dollar levels as approximate. Where methods
 #' disagree on a player, the price is uncertain.
 #'
+#' With `keepers`, [adjust_keeper_inflation()] also gives the price of each
+#' player in the auction that remains. Category dollars always describe the
+#' unadjusted price.
+#'
 #' @param valuation Output of [par()], [zar()], or [pvm()], or a list of them
 #'   built from one [replacement_level()] result. The names of a list label the
 #'   price columns; an unnamed list is labeled `A`, `B`, `C`, and so on, with a
 #'   warning. A single valuation is labeled `sgp`, `zscore`, or `pvm`.
 #' @param config A [league_config()] object. Its categories must be those the
 #'   valuations were made with.
+#' @param keepers Optional table of kept players and their salaries; see
+#'   [adjust_keeper_inflation()]. Needs a `config` made with `keeper = TRUE` or
+#'   a list of keeper settings.
 #' @param include_cat `TRUE` to add the part of each price attributed to each
 #'   category. Default `FALSE`.
 #' @param pivot `TRUE` to return one row per player row and method instead of
@@ -62,10 +69,14 @@ VALUATION_UNITS <- list(
 #'   With `pivot = TRUE` the identity columns are followed by `method`,
 #'   `dollars`, and `dollars_<CAT>`, ordered by method and then by row.
 #'
+#'   `keepers` adds the columns listed in [adjust_keeper_inflation()] at the
+#'   end. In the long layout the last two are named `dollars_adj` and `surplus`.
+#'
 #'   Attributes: `total_budget`, `budget_split` (from `config`), `methods` (the
 #'   labels), `batting_categories`, and `pitcher_categories`.
 #'
 #' @seealso [par()], [zar()], and [pvm()] for the valuations;
+#'   [adjust_keeper_inflation()] for keeper leagues;
 #'   [replacement_level()], which decides who is rostered.
 #' @family valuation
 #' @export
@@ -97,6 +108,7 @@ VALUATION_UNITS <- list(
 dollar_values <- function(
   valuation,
   config,
+  keepers = NULL,
   include_cat = FALSE,
   pivot = FALSE
 ) {
@@ -164,6 +176,9 @@ dollar_values <- function(
   attr(out, "batting_categories") <- config$batting_categories
   attr(out, "pitcher_categories") <- config$pitcher_categories
 
+  if (!is.null(keepers)) {
+    out <- adjust_keeper_inflation(out, keepers, config)
+  }
   if (pivot) .pivot_dollars(out, ident, include_cat) else out
 }
 
@@ -449,7 +464,7 @@ dollar_values <- function(
   lapply(stats::setNames(nm = all_cats), function(cat) unname(out[, cat]))
 }
 
-# One row per player row and method.
+# One row per player row and method. Keeper columns, if any, come last.
 #' @noRd
 .pivot_dollars <- function(wide, ident, include_cat) {
   methods <- attr(wide, "methods")
@@ -471,6 +486,13 @@ dollar_values <- function(
       function(cat) stack(paste0("dollars_", methods, "_", cat))
     )
   )
+  keeper_cols <- intersect(c("is_keeper", "keeper_salary"), names(wide))
+  cols <- c(cols, lapply(as.list(wide)[keeper_cols], rep, length(methods)))
+  adj_cols <- paste0("dollars_", methods, "_adj")
+  if (length(keeper_cols) > 0L && all(adj_cols %in% names(wide))) {
+    cols$dollars_adj <- stack(adj_cols)
+    cols$surplus <- stack(paste0("surplus_", methods))
+  }
   out <- tibble::new_tibble(cols, nrow = nrow(wide) * length(methods))
   keep <- c(
     "total_budget", "budget_split", "methods",

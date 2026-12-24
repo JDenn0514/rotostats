@@ -120,6 +120,7 @@ config <- league_config(
 \code{\link[=par]{par()}} for the SGP-units analog.
 
 Other valuation: 
+\code{\link{adjust_keeper_inflation}()},
 \code{\link{dollar_values}()},
 \code{\link{par}()},
 \code{\link{pvm}()},

@@ -4,7 +4,13 @@
 \alias{dollar_values}
 \title{Auction dollar values}
 \usage{
-dollar_values(valuation, config, include_cat = FALSE, pivot = FALSE)
+dollar_values(
+  valuation,
+  config,
+  keepers = NULL,
+  include_cat = FALSE,
+  pivot = FALSE
+)
 }
 \arguments{
 \item{valuation}{Output of \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, or \code{\link[=pvm]{pvm()}}, or a list of them
@@ -14,6 +20,10 @@ warning. A single valuation is labeled \code{sgp}, \code{zscore}, or \code{pvm}.
 
 \item{config}{A \code{\link[=league_config]{league_config()}} object. Its categories must be those the
 valuations were made with.}
+
+\item{keepers}{Optional table of kept players and their salaries; see
+\code{\link[=adjust_keeper_inflation]{adjust_keeper_inflation()}}. Needs a \code{config} made with \code{keeper = TRUE} or
+a list of keeper settings.}
 
 \item{include_cat}{\code{TRUE} to add the part of each price attributed to each
 category. Default \code{FALSE}.}
@@ -36,6 +46,9 @@ category.}
 }
 With \code{pivot = TRUE} the identity columns are followed by \code{method},
 \code{dollars}, and \verb{dollars_<CAT>}, ordered by method and then by row.
+
+\code{keepers} adds the columns listed in \code{\link[=adjust_keeper_inflation]{adjust_keeper_inflation()}} at the
+end. In the long layout the last two are named \code{dollars_adj} and \code{surplus}.
 
 Attributes: \code{total_budget}, \code{budget_split} (from \code{config}), \code{methods} (the
 labels), \code{batting_categories}, and \code{pitcher_categories}.
@@ -62,6 +75,10 @@ side.
 Prices are linear in value. Real auctions pay a premium for stars and less
 near replacement, so treat the dollar levels as approximate. Where methods
 disagree on a player, the price is uncertain.
+
+With \code{keepers}, \code{\link[=adjust_keeper_inflation]{adjust_keeper_inflation()}} also gives the price of each
+player in the auction that remains. Category dollars always describe the
+unadjusted price.
 }
 \examples{
 set.seed(1)
@@ -91,9 +108,11 @@ head(prices[order(-prices$dollars_z), ])
 }
 \seealso{
 \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, and \code{\link[=pvm]{pvm()}} for the valuations;
+\code{\link[=adjust_keeper_inflation]{adjust_keeper_inflation()}} for keeper leagues;
 \code{\link[=replacement_level]{replacement_level()}}, which decides who is rostered.
 
 Other valuation: 
+\code{\link{adjust_keeper_inflation}()},
 \code{\link{par}()},
 \code{\link{pvm}()},
 \code{\link{valuation_output}},
