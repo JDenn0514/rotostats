@@ -1,6 +1,6 @@
 # Metric Spec: Auction Dollar Values (`dollar_values()`)
 
-> **Status:** Stage 1 ready to build · Stage 2 (keepers) needs the decisions listed there
+> **Status:** Ready to build, in two stages
 > **Last revised:** 2026-12-24
 
 ## Purpose
@@ -12,22 +12,22 @@ side by side.
 The work has two stages, each its own commit:
 
 1. **Core:** `dollar_values()` without keepers. Everything up to "Stage 2" below.
-2. **Keepers:** `adjust_keeper_inflation()` and the `keepers` argument. Start only after the
-   open decisions in that section are settled.
+2. **Keepers:** `adjust_keeper_inflation()`, the `keepers` argument, and the keeper settings
+   in `league_config()`. See "Stage 2".
 
-Out of scope: `calibrate_budget_split()`, a combined price for two-way players, and a
-simulation study (the function is a deterministic calculation; tests cover it).
+Out of scope: `calibrate_budget_split()` and a simulation study (the function is a deterministic calculation; tests cover it).
 
 ## Surfaces
 
 - **Read:** `R/valuation-output.R` (the shared layout), `R/par.R`, `R/zar.R`, `R/pvm.R`,
   `R/league-config.R`, `R/replacement.R`, `plans/error-messages.md`.
 - **Write, stage 1:** `R/dollar-values.R`, `tests/testthat/test-dollar-values.R`.
-- **Write, stage 2:** `R/keeper-inflation.R`, `tests/testthat/test-keeper-inflation.R`.
+- **Write, stage 2:** `R/keeper-inflation.R`, `tests/testthat/test-keeper-inflation.R`, and
+  the keeper settings in `R/league-config.R` with their tests.
 - **Also update:** generated `man/` pages, `NEWS.md`, `ARCHITECTURE.md`,
   `plans/error-messages.md`.
 - **Leave unchanged:** the behavior of the valuation functions, `replacement_level()`, and
-  `league_config()`. `budget_split` already exists there, validated, with default `0.60`.
+  `league_config()`, apart from the stage 2 keeper settings. `budget_split` already exists there, validated, with default `0.60`.
   Report a bug found in them instead of changing results as part of this work.
 
 The roxygen comments in `R/replacement.R` say `dollar_values()` takes a `replacement_fn`
@@ -64,7 +64,8 @@ Every valuation has the layout in `?valuation_output`: `player_id`, `player_name
 `player_type` (`"batter"` / `"pitcher"`), `position`, `rostered`, value columns
 `<prefix>_<CAT>`, and `total_<prefix>`.
 
-- A two-way player has one batter row and one pitcher row. The key is `player_id` plus
+- A two-way player counts as two players: one batter row and one pitcher row, each priced
+  and kept on its own. The key is `player_id` plus
   `player_type`, never `player_id` alone.
 - `<CAT>` is the category exactly as scored, such as `K/9` or `K%_BATTER`.
 - Categories of the other side are `NA`. Totals are never `NA`.
@@ -232,64 +233,90 @@ The highest prices should belong to recognizably elite players when real project
 
 ## Stage 2: Keepers
 
-`adjust_keeper_inflation(dollars, keepers, config)` takes wide `dollar_values()` output and
-adds keeper columns. `dollar_values()` calls it when `keepers` is supplied, before
-reshaping for `pivot`.
+Keepers retained below market value leave more money to chase the remaining players, which
+raises those players' prices. `adjust_keeper_inflation(dollars, keepers, config)` takes wide
+`dollar_values()` output and adds the columns below. `dollar_values()` calls it when
+`keepers` is supplied, before reshaping for `pivot`.
 
-| Column added | Description |
-|---|---|
-| `is_keeper` | `TRUE` for kept rows |
-| `keeper_salary` | Contract price; `NA` for others |
-| `dollars_<label>_adj` | Price in the auction that remains; equals `dollars_<label>` for keepers |
-| `surplus_<label>` | `dollars_<label> - keeper_salary` for keepers; `NA` for others |
+| Column added | Method | Description |
+|---|---|---|
+| `is_keeper` | both | `TRUE` for kept rows |
+| `keeper_salary` | both | Contract price; `NA` for others |
+| `dollars_<label>_adj` | `"salary_adjust"` | Price in the auction that remains; equals `dollars_<label>` for keepers |
+| `surplus_<label>` | `"salary_adjust"` | `dollars_<label> - keeper_salary` for keepers; `NA` for others |
 
-The long layout uses `dollars_adj` and `surplus`.
+`config$keeper$method = "none"` adds only the first two. The long layout uses `dollars_adj`
+and `surplus`. Category dollars stay attributions of the unadjusted price.
 
-Why adjust: when keepers are retained below market value, the money saved chases the
-remaining players and raises their prices.
+### Keeper settings in `league_config()`
 
-### Open decisions
+- Remove the `"pool_shrink"` method. It had the user drop keepers before
+  `replacement_level()`, which priced everyone else against full budgets and full rosters
+  and left keepers with no row to report a surplus on. The remaining methods are
+  `"salary_adjust"` and `"none"`; `"pool_shrink"` aborts with the existing
+  `rotostats_error_invalid_keeper_config`, and the message names `"salary_adjust"`.
+- `keeper = TRUE` means `method = "salary_adjust"` and `salary_col = "salary"`.
+- In a list, `salary_col` defaults to `"salary"` and `keeper_col` is optional. `keeper_col`
+  names a yes/no flag and is not used here. `rotostats_error_missing_keeper_salary_col` then
+  applies only to a `salary_col` that is not a single non-empty string.
+- `salary_col` names a column of `keepers`, not of the projections; correct the
+  documentation and message that say otherwise.
 
-The earlier draft contradicted itself or the code on each of these. The proposals are
-suggestions, not decisions.
+### The `keepers` table
 
-1. **How keepers are matched.** `league_config()` defines `keeper_col` as a yes/no flag
-   (default `"is_keeper"`), and the draft used it as the player ID column.
-   *Proposal:* `keepers` has a `player_id` column, an optional `player_type`, and a salary
-   column named by `config$keeper$salary_col`, or `salary` when that is `NULL`. `keeper_col`
-   is not used here.
-2. **Two-way keepers.** One salary may cover both rows.
-   *Proposal:* require `player_type` when a kept `player_id` has two rows; for a player kept
-   on both sides the caller splits the salary between two `keepers` rows.
-3. **Inflation formula.** The draft multiplied whole prices, which can push rostered players
-   under $1 when keepers are overpaid. *Proposal:* inflate only the money above the $1
-   minimum:
+One row per kept player: `player_id`, the salary column, and optionally `player_type`.
 
-   ```r
-   open     <- rostered & !is_keeper
-   open_cap <- total_budget - sum(keeper_salary) - sum(open)
-   mult     <- open_cap / sum(dollars[open] - 1)
-   adj[open] <- 1 + (dollars[open] - 1) * mult
-   ```
+- A two-way player's sides are kept separately, each with its own salary. When a kept
+  `player_id` has two rows in `dollars`, `player_type` is required; without it, abort with
+  `rotostats_error_missing_keeper_columns` and name the players. Keeping one side leaves the
+  other in the auction. Keeping both takes two `keepers` rows.
+- The same player and side listed twice, or a salary that is missing or negative, aborts
+  with `rotostats_error_invalid_parameter`.
 
-   Open-market prices plus keeper salaries then sum to the league budget. With no keepers,
-   `mult` is 1. With keepers on $0 salaries it is above 1.
-4. **`method = "pool_shrink"`,** the default of `league_config(keeper = TRUE)`. The draft
-   had the user remove keepers before `replacement_level()`. Their rows are then missing, so
-   they cannot be flagged or given a surplus, and the remaining players are priced against
-   the full budget and full rosters. *Proposal:* support `"salary_adjust"` and `"none"`
-   only, and abort on `"pool_shrink"` with `rotostats_error_not_implemented`, naming
-   `"salary_adjust"` as the alternative.
-5. **Keepers outside the rostered set.** A kept player whose row is not `rostered`, or who
-   has no projection, still uses money and a roster spot, so more players are marked
-   `rostered` than there are open spots. *Proposal:* count the salary, warn with
-   `rotostats_warning_keeper_player_not_found` for players with no row, and leave the
-   number of priced players unchanged.
+### Adjusted prices
 
-Classes already registered for this stage: `rotostats_error_keeper_config_missing`
-(`keepers` supplied while `config$keeper` is `FALSE`),
-`rotostats_error_missing_keeper_columns`, `rotostats_warning_keeper_player_not_found`, and
-`rotostats_warning_negative_inflation` (`mult < 1`: keepers cost more than they are worth).
+For each method, inflate only the money above the $1 minimum:
+
+```r
+open      <- rostered & !is_keeper
+open_cap  <- total_budget - sum(keepers$salary) - sum(open)   # every keeper's salary
+mult      <- open_cap / sum(dollars[open] - 1)
+adj[open] <- 1 + (dollars[open] - 1) * mult
+adj[!rostered & !is_keeper] <- 0
+```
+
+Multiplying whole prices instead would push rostered players under $1 when keepers are
+overpaid. With this rule, open players' prices plus all keeper salaries sum to
+`total_budget`.
+
+- `open_cap <= 0` aborts with `rotostats_error_negative_allocatable_budget`.
+- No open player priced above $1 aborts with `rotostats_error_zero_pool`.
+- `mult < 1`, meaning keepers cost more than they are worth, warns with
+  `rotostats_warning_negative_inflation`.
+
+**Keepers outside the rostered set.** A kept player may be unrostered or have no row at all.
+Their salary still counts. Those with no row are named in
+`rotostats_warning_keeper_player_not_found`. The number of priced players is not reduced to
+make room for them: about one extra player near $1 stays priced for each, which moves only a
+few dollars.
+
+`keepers` supplied while `config$keeper` is `FALSE` aborts with
+`rotostats_error_keeper_config_missing`. A missing `player_id` or salary column aborts with
+`rotostats_error_missing_keeper_columns`.
+
+### Tests
+
+- Example: a 12-team, $260 league with 20 rostered keepers worth $500 on $300 of salary and
+  276 roster spots has `mult = 2564 / 2364`, so a $30 player becomes $32.45 and a $1 player
+  stays at $1.
+- Open prices plus salaries sum to the budget with underpaid keepers, overpaid keepers, and
+  a keeper who has no row; no open rostered player is under $1.
+- Keepers paid exactly their price leave the other prices unchanged.
+- Only the pitching side of a two-way player is kept; both sides are kept at different
+  salaries; `player_type` is left out.
+- Several methods at once, each with its own `mult`; wide and long layouts agree.
+- `league_config(keeper = TRUE)` works with `dollar_values()` unmodified.
+- Each error and warning above, by class.
 
 ---
 
