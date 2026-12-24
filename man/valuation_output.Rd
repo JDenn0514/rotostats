@@ -51,6 +51,7 @@ key. \code{zaa()}, \code{zar()}, \code{par()}, and \code{pvm()} leave out player
 
 \seealso{
 Other valuation: 
+\code{\link{dollar_values}()},
 \code{\link{par}()},
 \code{\link{pvm}()},
 \code{\link{zar}()}

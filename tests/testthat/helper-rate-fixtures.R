@@ -65,9 +65,9 @@ rate_history <- function() {
   })
 }
 
-rate_denoms <- function(cats) {
+rate_denoms <- function(cats, values = rep(0.01, length(cats))) {
   new_sgp_denominators(
-    denominators = stats::setNames(rep(0.01, length(cats)), cats),
+    denominators = stats::setNames(values, cats),
     year_diagnostics = data.frame(), bootstrap_ci = NULL,
     call = quote(sgp_denominators()),
     meta = list(rate_conversion = "blended_pool", method = "ols",

@@ -237,6 +237,7 @@ cfg <- league_config(
 \code{\link{zar}}).
 
 Other valuation: 
+\code{\link{dollar_values}()},
 \code{\link{par}()},
 \code{\link{valuation_output}},
 \code{\link{zar}()}

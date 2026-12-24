@@ -113,8 +113,8 @@ validation.  Required when \code{seed_method = "historical_priors"}.}
 \code{"all"}, or \code{"custom"}.  Controls multi-eligible position assignment.}
 
 \item{position_assignments}{Named character vector (\code{player_id} → position)
-or \code{NULL}.  Supplied by \code{dollar_values()} on pass 2+; \code{NULL} on first
-call.}
+or \code{NULL} (default).  Starting positions; \code{multi_pos = "custom"} keeps them
+unchanged.}
 
 \item{replacement_params}{Named list.  Override specific entries of
 \code{default_replacement_params} (e.g., \code{list(band_width_K = 2L)}).

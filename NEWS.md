@@ -89,6 +89,13 @@
   combo slots (`UTIL`, `MI`, `CI`) included. `zar()`, `par()`, and `pvm()`
   return the flag as `rostered`, identical across methods.
 
+* `dollar_values()` converts `par()`, `zar()`, and `pvm()` output into auction
+  prices. Each side's budget goes to its rostered players in proportion to
+  value above replacement, with a $1 minimum, so prices sum to
+  `n_teams * budget`. Pass a list to price several methods side by side,
+  `include_cat = TRUE` to attribute prices to categories, and `pivot = TRUE`
+  for one row per player and method.
+
 ## Bug fixes
 
 * `zaa(stats = )` splits `pos_eligibility` on `"|"`, the separator the rest of

@@ -30,6 +30,7 @@ graph TD
         ZAA["zaa()"]
         ZAR["zar()"]
         PVM["pvm()"]
+        DV["dollar_values()"]
         W["Weight constructors\nflat / linear_decay / exp_decay"]
         YW["Year-window helpers\nafter / before / between / last"]
         CS["cal / cal_spec"]
@@ -145,6 +146,11 @@ graph TD
     PVM_BODY --> IC_CONST
     PVM_BODY --> RL_PARAMS
     PVM_BODY --> PVM_CONST
+
+    PAR -.-> DV
+    ZAR -.-> DV
+    PVM -.-> DV
+    LC -.-> DV
 
     style IC fill:#1e90ff,stroke:#1565c0,color:#fff
     style IC_FN fill:#1e90ff,stroke:#1565c0,color:#fff
@@ -650,6 +656,7 @@ graph TD
 | `R/zaa.R` — `.pop_sd()` | Population SD helper (denominator n, never `stats::sd()`); used for both counting-stat z-scores and rate-stat re-standardization | base R | No |
 | `R/valuation-output.R` — `.valuation_output()` | Builds the shared output tibble for `sgp()`, `zaa()`, `zar()`, `par()`, `pvm()`; see `?valuation_output` |
 | `R/par.R` — `par()` | Per-player PAR (Points Above Replacement) in SGP units; delegates all SGP computation to `sgp()`, subtracts position-specific replacement SGP, applies band calibration check | `sgp.R`, `replacement.R` (produces `replacement` arg), `cli`, `stats` | No |
+| `R/dollar-values.R` — `dollar_values()` | Auction prices from `par()`, `zar()`, and `pvm()` output; divides each side's budget in proportion to positive value, $1 minimum; see the Dollar Values section | `valuation-output.R` (layout), `league-config.R`, `cli`, `tibble` | **YES — new file** |
 | `R/replacement.R` — `replacement_level()` | Per-position replacement-level estimator; boundary-band + state-hash cycle detection loop | `replacement_internal.R`, `replacement_params.R`, `league-config.R`, `sgp.R`, `cli`, `checkmate`, `rlang`, `stats`, `stringi` | No |
 | `R/replacement.R` — `replacement_from_prices()` | Price-based replacement estimator; no projections or band computation | `replacement_internal.R`, `cli`, `checkmate`, `rlang`, `stringi` | No |
 | `R/replacement_internal.R` — `format_replacement_output()` | Constructs the 7-element output list; called by both exported functions | Base R | No |
@@ -1153,6 +1160,55 @@ Row order matches `attr(replacement, "projections")` exactly.
 | MC simulation harness | `tests/simulations/sim-par.R` |
 | Simulation results | `tests/simulations/sim-par-results.rds`, `tests/simulations/sim-par-summary.csv` |
 | Unit tests | `tests/testthat/test-par.R`, `tests/testthat/test-par-sim.R` |
+
+---
+
+## Dollar Values Section
+
+### Purpose
+
+`dollar_values()` turns above-replacement valuations into auction prices. It is
+the last step of the valuation pipeline and reads only the shared layout
+(`?valuation_output`) and `league_config()`; it never sees the projections or
+the `replacement_level()` object.
+
+### Calculation
+
+```mermaid
+%%{init: {'theme': 'neutral'}}%%
+graph TD
+    V["par() / zar() / pvm() output\none, or a list"] --> CHK["checks\nunits, anchor, columns,\ncategories, same players"]
+    CFG["league_config()"] --> CHK
+    CHK --> SPLIT{"units?"}
+    SPLIT -- "sgp, zscore" --> S1["hitter share =\nconfig$budget_split"]
+    SPLIT -- "budget_fraction" --> S2["hitter share =\nsum of batting cat_pct"]
+    S1 --> PRICE["per side: $1 per rostered row +\nrest x value / sum(value), value >= 0\nunrostered rows: $0"]
+    S2 --> PRICE
+    PRICE --> CAT["include_cat: split price by\npositive category value"]
+    PRICE --> OUT["wide tibble, or long with pivot"]
+    CAT --> OUT
+```
+
+### Invariants
+
+- Prices sum to `n_teams * budget`, and hitters receive exactly their share.
+- Rostered rows cost at least $1; rows at or below replacement cost exactly $1.
+- Each side is divided on its own. `total_pvm` sums to 1 over all rows,
+  unrostered ones included, so dividing across sides would move money between
+  them.
+- The key is `player_id` plus `player_type`: a two-way player is two rows,
+  priced separately.
+- `rostered` comes from `replacement_level()`, so the priced pool is the same
+  for every method.
+
+### Cross-References
+
+| Surface | Location |
+|---|---|
+| Implementation | `R/dollar-values.R` |
+| Spec, with the reasoning and known limits | `specs/spec-dollar-values.md` |
+| Unit tests | `tests/testthat/test-dollar-values.R`, `tests/testthat/helper-dollar-fixtures.R` |
+| Error/warning class registry | `plans/error-messages.md` |
 
 ---
 

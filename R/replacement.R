@@ -89,8 +89,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param multi_pos Character scalar.  `"highest_par"` (default), `"primary"`,
 #'   `"all"`, or `"custom"`.  Controls multi-eligible position assignment.
 #' @param position_assignments Named character vector (`player_id` → position)
-#'   or `NULL`.  Supplied by `dollar_values()` on pass 2+; `NULL` on first
-#'   call.
+#'   or `NULL` (default).  Starting positions; `multi_pos = "custom"` keeps them
+#'   unchanged.
 #' @param replacement_params Named list.  Override specific entries of
 #'   `default_replacement_params` (e.g., `list(band_width_K = 2L)`).
 #'   `cycle_history_window` (integer, default 5L): depth of the rolling
@@ -1120,8 +1120,8 @@ replacement_level <- function(
 #' @description
 #' Computes replacement-level stat lines from historical \$1 auction data
 #' rather than from projections.  Returns the same output schema as
-#' `replacement_level()` and is interchangeable as the `replacement_fn`
-#' argument to `dollar_values()`.
+#' `replacement_level()`, but carries no projections, so [par()], [zar()], and
+#' [pvm()] do not accept it.
 #'
 #' The algorithm: filter prices to `price <= 1`, exclude known keepers
 #' (via `is_keeper` flag when present, else statistical trimming), and

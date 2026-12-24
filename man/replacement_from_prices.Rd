@@ -53,8 +53,8 @@ suppressed.  \code{attr(result, "projections")} is \code{NULL}.
 \description{
 Computes replacement-level stat lines from historical \$1 auction data
 rather than from projections.  Returns the same output schema as
-\code{replacement_level()} and is interchangeable as the \code{replacement_fn}
-argument to \code{dollar_values()}.
+\code{replacement_level()}, but carries no projections, so \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, and
+\code{\link[=pvm]{pvm()}} do not accept it.
 
 The algorithm: filter prices to \code{price <= 1}, exclude known keepers
 (via \code{is_keeper} flag when present, else statistical trimming), and
