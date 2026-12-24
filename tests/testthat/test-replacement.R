@@ -1435,6 +1435,6 @@ test_that("replacement_level() preserves Ohtani-style two-way duplication", {
     names(attr(repl, "position_assignments"))
   }
   # When two-way players exist, they should appear once on each side via two_way_players
-  tw <- attr(repl, "two_way_players") %||% repl$two_way_players %||% character(0L)
+  tw <- repl$two_way_players
   expect_true(pid %in% tw || sum(pids_in_repl == pid, na.rm = TRUE) >= 1L)
 })

@@ -498,27 +498,36 @@ replacement_level <- function(
   # -------------------------------------------------------------------------
   scarcity_order <- c("C", "SS", "2B", "3B", "1B", "OF")
 
-  if (is.null(position_assignments)) {
-    # Seed: assign each player to a primary position that matches a key in
-    # replacement_stats. resolve_seed_pos() handles the DH-only-in-no-DH-
-    # league fallback so batter labels always match replacement_stats keys.
-    # For pitcher rows, the role inferred by infer_pitcher_roles() ("SP"/
-    # "RP") then overrides the seed so that bare-"P" eligibility (the
-    # get_projections() fallback for FanGraphs pitchers) is propagated as
-    # a valid position label rather than the literal "P".
-    primary_pos <- vapply(
-      projections$POS_ELIGIBILITY,
-      resolve_seed_pos,
-      character(1L),
-      active_batter_pos = active_batter_pos,
-      roster_slots = config$roster_slots,
-      USE.NAMES = FALSE
-    )
-    pitcher_seed <- !is.na(role)
-    primary_pos[pitcher_seed] <- role[pitcher_seed]
-    current_assignments <- stats::setNames(primary_pos, projections$PLAYER_ID)
+  # Seed: assign each player to a primary position that matches a key in
+  # replacement_stats. resolve_seed_pos() handles the DH-only-in-no-DH-
+  # league fallback so batter labels always match replacement_stats keys.
+  # For pitcher rows, the role inferred by infer_pitcher_roles() ("SP"/
+  # "RP") then overrides the seed so that bare-"P" eligibility (the
+  # get_projections() fallback for FanGraphs pitchers) is propagated as
+  # a valid position label rather than the literal "P".
+  primary_pos <- vapply(
+    projections$POS_ELIGIBILITY,
+    resolve_seed_pos,
+    character(1L),
+    active_batter_pos = active_batter_pos,
+    roster_slots = config$roster_slots,
+    USE.NAMES = FALSE
+  )
+  pitcher_seed <- !is.na(role)
+  primary_pos[pitcher_seed] <- role[pitcher_seed]
+  seed_assignments <- stats::setNames(primary_pos, projections$PLAYER_ID)
+
+  # Assignments are aligned with the rows of `projections` from here on, so the
+  # two rows of a two-way player keep separate positions.
+  current_assignments <- if (is.null(position_assignments)) {
+    seed_assignments
   } else {
-    current_assignments <- position_assignments
+    stats::setNames(
+      .assigned_positions(
+        position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+      ),
+      projections$PLAYER_ID
+    )
   }
 
   # -------------------------------------------------------------------------
@@ -609,10 +618,7 @@ replacement_level <- function(
           !is.na(role) &
           role == pos
       } else {
-        player_ids_at_pos <- names(current_assignments)[
-          current_assignments == pos
-        ]
-        pos_mask <- projections$PLAYER_ID %in% player_ids_at_pos
+        pos_mask <- current_assignments %in% pos
       }
 
       pos_indices <- which(pos_mask)
@@ -896,10 +902,9 @@ replacement_level <- function(
       # For each multi-eligible player, assign to position with highest PAR
       multi_eligible_mask <- grepl("\\|", projections$POS_ELIGIBILITY) &
         !grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY)
-      multi_player_ids <- projections$PLAYER_ID[multi_eligible_mask]
 
-      for (pid in multi_player_ids) {
-        player_row <- projections[projections$PLAYER_ID == pid, , drop = FALSE]
+      for (i in which(multi_eligible_mask)) {
+        player_row <- projections[i, , drop = FALSE]
         elig_pos <- strsplit(player_row$POS_ELIGIBILITY, "\\|")[[1]]
         elig_batter <- setdiff(elig_pos, c("SP", "RP", "P"))
         elig_batter <- intersect(elig_batter, active_batter_pos)
@@ -926,28 +931,12 @@ replacement_level <- function(
         )
 
         best_pos <- elig_batter[which.max(par_vals)]
-        new_assignments[pid] <- best_pos
+        new_assignments[i] <- best_pos
       }
     } else if (multi_pos == "primary") {
-      # Always use primary position (via resolve_seed_pos so DH-only batters
-      # in no-DH leagues fall back to an active batter slot).
-      primary_pos <- vapply(
-        projections$POS_ELIGIBILITY,
-        resolve_seed_pos,
-        character(1L),
-        active_batter_pos = active_batter_pos,
-        roster_slots = config$roster_slots,
-        USE.NAMES = FALSE
-      )
-      new_assignments <- stats::setNames(primary_pos, projections$PLAYER_ID)
-    } else if (multi_pos == "custom") {
-      # Use caller-supplied position_assignments unchanged
-      new_assignments <- if (!is.null(position_assignments)) {
-        position_assignments
-      } else {
-        current_assignments
-      }
+      new_assignments <- seed_assignments
     }
+    # multi_pos = "custom": keep the caller's assignments unchanged
 
     # -----------------------------------------------------------------------
     # H. Convergence check
@@ -965,7 +954,7 @@ replacement_level <- function(
     assignments_converged <- !is.null(old_assignments) &&
       length(new_assignments) == length(old_assignments) &&
       all(
-        new_assignments[names(old_assignments)] == old_assignments,
+        new_assignments == old_assignments,
         na.rm = TRUE
       )
 
@@ -1629,68 +1618,38 @@ replacement_from_prices <- function(
   pitcher_cats_upper,
   role
 ) {
-  # Two-way players: those with PAR > 0 in both batter and pitcher roles
-  has_batter_elig <- !is.na(current_assignments)
-  has_pitcher_elig <- !is.na(role) & role %in% c("SP", "RP")
+  # Two-way players: those with PAR > 0 in both batter and pitcher roles. They
+  # appear either as one batter row plus one pitcher row with the same ID, or as
+  # a single row with both kinds of eligibility (e.g. "OF|SP").
+  side_par <- function(i, pos, cats) {
+    repl_row <- repl_stats_df[repl_stats_df$position %in% pos, , drop = FALSE]
+    if (nrow(repl_row) == 0L) {
+      return(0)
+    }
+    compute_par_at_pos(projections[i, , drop = FALSE], repl_row, cats)
+  }
 
-  # A two-way player must have both batter and pitcher eligibility
+  ids <- as.character(projections$PLAYER_ID)
+  elig <- strsplit(projections$POS_ELIGIBILITY, "|", fixed = TRUE)
+  has_bat <- vapply(elig, function(p) any(!p %in% PITCHER_POSITIONS), logical(1L))
+  has_pit <- !is.na(role) & role %in% c("SP", "RP")
+
   two_way_ids <- character(0L)
-
-  for (i in seq_len(nrow(projections))) {
-    pid <- projections$PLAYER_ID[i]
-    pos_elig <- projections$POS_ELIGIBILITY[i]
-    pos_parts <- strsplit(pos_elig, "\\|")[[1]]
-
-    has_hit <- any(!pos_parts %in% c("SP", "RP", "P"))
-    has_pit <- any(pos_parts %in% c("SP", "RP", "P"))
-
-    if (!has_hit || !has_pit) {
-      next
+  for (pid in intersect(ids[has_bat], ids[has_pit])) {
+    pit <- which(ids == pid & has_pit)[1L]
+    bat <- which(ids == pid & has_bat)
+    bat <- c(setdiff(bat, pit), bat)[1L] # prefer a separate batter row
+    bat_pos <- if (bat == pit) {
+      # a single row is assigned its pitching role; bat at the first listed slot
+      intersect(elig[[bat]], setdiff(repl_stats_df$position, PITCHER_POSITIONS))[1L]
+    } else {
+      current_assignments[[bat]]
     }
 
-    # Compute PAR as batter
-    assigned_pos <- current_assignments[pid]
-    if (is.null(assigned_pos) || is.na(assigned_pos)) {
-      next
-    }
-
-    repl_row_hit <- repl_stats_df[
-      repl_stats_df$position == assigned_pos,
-      ,
-      drop = FALSE
-    ]
-    if (nrow(repl_row_hit) == 0L) {
-      next
-    }
-
-    par_hit <- compute_par_at_pos(
-      projections[i, , drop = FALSE],
-      repl_row_hit,
-      batting_cats_upper
-    )
-
-    # Compute PAR as pitcher
-    pitcher_role <- role[i]
-    if (is.na(pitcher_role)) {
-      next
-    }
-
-    repl_row_pit <- repl_stats_df[
-      repl_stats_df$position == pitcher_role,
-      ,
-      drop = FALSE
-    ]
-    if (nrow(repl_row_pit) == 0L) {
-      next
-    }
-
-    par_pit <- compute_par_at_pos(
-      projections[i, , drop = FALSE],
-      repl_row_pit,
-      pitcher_cats_upper
-    )
-
-    if (par_hit > 0 && par_pit > 0) {
+    if (
+      isTRUE(side_par(bat, bat_pos, batting_cats_upper) > 0) &&
+        isTRUE(side_par(pit, role[pit], pitcher_cats_upper) > 0)
+    ) {
       two_way_ids <- c(two_way_ids, pid)
     }
   }
@@ -1718,10 +1677,7 @@ replacement_from_prices <- function(
     if (is_pitcher_pos) {
       pos_mask <- grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY)
     } else {
-      player_ids_at_pos <- names(current_assignments)[
-        current_assignments == pos
-      ]
-      pos_mask <- projections$PLAYER_ID %in% player_ids_at_pos
+      pos_mask <- current_assignments %in% pos
     }
 
     pos_df <- projections[pos_mask, , drop = FALSE]

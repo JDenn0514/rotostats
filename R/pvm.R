@@ -537,22 +537,9 @@ pvm <- function(
   # ---------------------------------------------------------------------------
   position_assignments <- attr(replacement, "position_assignments")
 
-  # Normalize position_assignments to a named character vector
-  if (is.data.frame(position_assignments)) {
-    pa_vec <- stats::setNames(
-      as.character(position_assignments$pool_label),
-      as.character(position_assignments$player_id)
-    )
-  } else {
-    pa_vec <- stats::setNames(
-      as.character(position_assignments),
-      names(position_assignments)
-    )
-  }
-
-  # Rostered players: those with non-NA position assignment
-  player_ids       <- as.character(projections$PLAYER_ID)
-  player_positions <- pa_vec[player_ids]
+  player_positions <- .assigned_positions(
+    position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+  )
   rostered_mask    <- !is.na(player_positions)
   rostered_proj    <- projections[rostered_mask, , drop = FALSE]
   n_rostered       <- nrow(rostered_proj)

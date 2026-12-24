@@ -72,6 +72,14 @@
   column (`OBP`, `OPS`) are no longer `NA` for every player, and category
   names containing `%` no longer cause an error.
 
+* Two-way players listed as a batter row and a pitcher row with the same
+  `player_id` are now valued correctly by `par()` and `pvm()`, which had
+  treated both rows as batters. `replacement_level()` no longer counts the
+  pitcher row in the batter pool, and `two_way_players` now detects them.
+
+* `replacement_level(multi_pos = "primary")` keeps the inferred SP/RP role of
+  pitchers whose eligibility is a bare `"P"`.
+
 * `sgp()` and `par()`: rate stats are now blended into one average team's
   playing time instead of the whole league's. SGP denominators measure gaps
   between teams, so the old league-sized pool understated the spread in

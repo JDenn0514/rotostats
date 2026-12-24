@@ -336,7 +336,9 @@ par <- function(
   # ---------------------------------------------------------------------------
   # Step 8 — Map each player to their replacement position row
   # ---------------------------------------------------------------------------
-  player_positions <- position_assignments[projections$PLAYER_ID]
+  player_positions <- .assigned_positions(
+    position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+  )
 
   # ---------------------------------------------------------------------------
   # Step 9 — Subtract replacement SGP per player (vectorized, no row loop)
