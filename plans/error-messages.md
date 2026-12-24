@@ -9,11 +9,13 @@ All `cli_abort()` and `cli_warn()` calls must use a class from this table.
 | `rotostats_error_not_data_frame` | `zaa()` | `data` is not a data.frame | Pass a data.frame |
 | `rotostats_error_missing_replacement_attrs` | `par()`, `zar()`, `pvm()`, `zaa()` | `replacement` object missing `projections` or `config` attribute | Use the `replacement_level()` constructor |
 | `rotostats_error_stat_units_mismatch` | `zaa()`, `pvm()` | `attr(replacement, "stat_units")` is not `"raw_projected"` | Ensure replacement level is built from raw projections |
-| `rotostats_error_category_mismatch` | `par()` | `names(replacement_sgp)` don't match `sgp_[cat]` columns in `sgp_output` | Align `scoring_categories` across `sgp()` and `par()` calls |
+| `rotostats_error_category_mismatch` | `par()`, `dollar_values()` | `names(replacement_sgp)` don't match `sgp_[cat]` columns in `sgp_output`; or a valuation's categories differ from the config's | Align `scoring_categories` across `sgp()` and `par()` calls |
 | `rotostats_error_zero_pool` | `pvm()`, `dollar_values()` | `Pool[c] = 0` for any category (all rostered players sub-replacement), or `sum(val[group]) = 0` in dollar allocation | Widen the player pool or lower the replacement level |
 | `rotostats_error_cat_pct_sum` | `pvm()` | `cat_pct` named vector does not sum to 1.0 within tolerance | Rescale `cat_pct` so values sum to 1.0 |
 | `rotostats_error_invalid_anchor` | `dollar_values()` | Valuation element has `attr(..., "anchor") != "replacement"` | Use `replacement_level()` to produce the anchor |
 | `rotostats_error_invalid_valuation_units` | `dollar_values()` | Valuation element has unrecognized `units` attribute value | Use a supported units value (see `?dollar_values`) |
+| `rotostats_error_invalid_valuation` | `dollar_values()` | `valuation` is empty, an element is not a data frame, a required column is missing, `rostered` has `NA`, or a PVM element lacks `cat_pct` | Pass unmodified `par()`, `zar()`, or `pvm()` output |
+| `rotostats_error_valuation_mismatch` | `dollar_values()` | Valuations in a list differ in players, row order, or `rostered` | Build all of them from one `replacement_level()` result |
 | `rotostats_error_missing_config_field` | `dollar_values()` | `config` missing `budget`, `n_teams`, or `budget_split` | Supply all required fields via `league_config()` |
 | `rotostats_error_invalid_budget_split` | `dollar_values()`, `league_config()` | `config$budget_split` not in (0, 1) | Pass a value strictly between 0 and 1 |
 | `rotostats_error_negative_allocatable_budget` | `dollar_values()` | $1 minimums exhaust hitter or pitcher budget after applying `budget_split` | Increase budget or adjust `budget_split` |
@@ -112,7 +114,6 @@ All `cli_abort()` and `cli_warn()` calls must use a class from this table.
 | `rotostats_warning_keeper_player_not_found` | `dollar_values()`, `adjust_keeper_inflation()` | Player in `keepers` not found in valuation output | Verify player IDs match between `keepers` and projections |
 | `rotostats_warning_negative_inflation` | `adjust_keeper_inflation()` | `inflation_mult < 1.0` — keeper salaries exceed open-market model value | Review keeper contracts; negative inflation is unusual but valid |
 | `rotostats_warning_unnamed_valuation_list` | `dollar_values()` | Unnamed list supplied; positional labels (A, B, C) used | Name the elements of the valuation list |
-| `rotostats_warning_budget_reconciliation` | `dollar_values()` | `\|sum(dollars_m) - total_budget\| > 1` for SGP or z-score method | Check for floating-point accumulation or rounding |
 | `rotostats_warning_na_category_value` | `sgp_denominators()` | NA or NaN in a scored category column; names affected team-year pairs | Investigate and impute or remove the affected rows before calling `sgp_denominators()` |
 | `rotostats_warning_unrecognized_column` | `sgp_denominators()` | Unrecognized column in `team_season` (emitted once per call) | Pass `scoring_categories` explicitly or remove extra columns from `team_season` |
 | `rotostats_warning_uneven_team_counts` | `sgp_denominators()` | Different team counts across years when `n_teams` is NULL | Supply `n_teams` explicitly to enforce a consistent count, or filter `team_season` to matching years |
