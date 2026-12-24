@@ -73,6 +73,13 @@
 
   Tibbles do not simplify: use `x[["col"]]` where `x[, "col"]` was used.
 
+* `get_projections()` names rate stats after the scoring categories, so its
+  output works in every valuation function without renaming: `k_per_9`,
+  `bb_per_9`, `hr_per_9`, `k_pct`, and `bb_pct` are now `` `k/9` ``,
+  `` `bb/9` ``, `` `hr/9` ``, `` `k%` ``, and `` `bb%` ``; `k_per_bb` is now
+  `` `so/bb` ``. Strikeout stats come under both `k` and `so` spellings, so
+  leagues scoring `K` no longer have to copy `so`.
+
 * `httr2` 1.1.0 or later is required; `get_projections()` already failed with
   older versions.
 
@@ -150,7 +157,7 @@
 
 * `get_projections()` pitcher rows gain a derived `so` column. When
   FanGraphs supplies `SO`, it is passed through (lowercased); otherwise
-  the column is derived as `so = k_per_9 * ip / 9` so that strikeouts can
+  the column is derived as `so = k/9 * ip / 9` so that strikeouts can
   be scored as a counting category without downstream arithmetic.
 
 * `get_projections()` output now plugs directly into `replacement_level()`
@@ -377,7 +384,7 @@
 * `get_projections()` now returns a tibble with snake_case column names.
   Identifier columns are `player_id`, `player_name`, `team`, `league`,
   `pos_eligibility`, and `player_type`. Stat columns are lowercased
-  (`ab`, `hr`, `k_per_9`, etc.). Existing code that referenced columns
+  (`ab`, `hr`, `` `k/9` ``, etc.). Existing code that referenced columns
   like `PlayerName`, `playerid`, `League`, `SVHD`, or `K_per_9` must be
   updated.
 

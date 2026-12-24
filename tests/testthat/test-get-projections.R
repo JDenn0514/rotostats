@@ -284,7 +284,7 @@ test_that(".normalize_projection_cols() normalizes slash-containing pitcher stat
   df <- data.frame(playerid = "1", `K/9` = 9.5, `BB/9` = 2.1, `K/BB` = 4.5,
                    check.names = FALSE)
   out <- rotostats:::.normalize_projection_cols(df)
-  expect_setequal(names(out), c("player_id", "k_per_9", "bb_per_9", "k_per_bb"))
+  expect_setequal(names(out), c("player_id", "k/9", "bb/9", "so/bb"))
 })
 
 test_that(".normalize_projection_cols() normalizes wRC+", {
@@ -420,7 +420,7 @@ test_that("get_projections(..., player_type = 'pitchers') returns a pitcher fram
   expect_true("so" %in% names(out))
   expect_equal(
     out$so[out$player_type == "pitcher"],
-    out$k_per_9[out$player_type == "pitcher"] *
+    out[["k/9"]][out$player_type == "pitcher"] *
       out$ip[out$player_type == "pitcher"] / 9
   )
 })
@@ -649,20 +649,20 @@ test_that(".normalize_pos_eligibility() preserves NA in pos", {
 # .derive_so()
 # ---------------------------------------------------------------------------
 
-test_that(".derive_so() produces an 'so' column from k_per_9 and ip", {
-  df <- data.frame(k_per_9 = 9, ip = 100)
+test_that(".derive_so() produces an 'so' column from k/9 and ip", {
+  df <- data.frame(`k/9` = 9, ip = 100, check.names = FALSE)
   out <- rotostats:::.derive_so(df)
   expect_true("so" %in% names(out))
   expect_equal(out$so, 100)
 })
 
-test_that(".derive_so() computes so = k_per_9 * ip / 9", {
-  df <- data.frame(ip = c(180, 90), k_per_9 = c(9.0, 10.0), stringsAsFactors = FALSE)
+test_that(".derive_so() computes so = k/9 * ip / 9", {
+  df <- data.frame(ip = c(180, 90), `k/9` = c(9.0, 10.0), stringsAsFactors = FALSE, check.names = FALSE)
   out <- rotostats:::.derive_so(df)
   expect_equal(out$so, c(180, 100))
 })
 
-test_that(".derive_so() is a no-op if k_per_9 is absent", {
+test_that(".derive_so() is a no-op if k/9 is absent", {
   df <- data.frame(ip = 180, stringsAsFactors = FALSE)
   out <- rotostats:::.derive_so(df)
   expect_identical(out, df)
@@ -670,24 +670,23 @@ test_that(".derive_so() is a no-op if k_per_9 is absent", {
 })
 
 test_that(".derive_so() is a no-op if ip is absent", {
-  df <- data.frame(k_per_9 = 9.0, stringsAsFactors = FALSE)
+  df <- data.frame(`k/9` = 9.0, stringsAsFactors = FALSE, check.names = FALSE)
   out <- rotostats:::.derive_so(df)
   expect_identical(out, df)
   expect_false("so" %in% names(out))
 })
 
 test_that(".derive_so() does not overwrite an existing so column", {
-  df <- data.frame(ip = 180, k_per_9 = 9.0, so = 42, stringsAsFactors = FALSE)
+  df <- data.frame(ip = 180, `k/9` = 9.0, so = 42, stringsAsFactors = FALSE, check.names = FALSE)
   out <- rotostats:::.derive_so(df)
   expect_equal(out$so, 42)
 })
 
-test_that(".derive_so() propagates NA in ip or k_per_9", {
+test_that(".derive_so() propagates NA in ip or k/9", {
   df <- data.frame(
     ip      = c(180, NA_real_, 90),
-    k_per_9 = c(9.0, 10.0,     NA_real_),
-    stringsAsFactors = FALSE
-  )
+    `k/9` = c(9.0, 10.0,     NA_real_),
+    stringsAsFactors = FALSE, check.names = FALSE)
   out <- rotostats:::.derive_so(df)
   expect_equal(out$so, c(180, NA_real_, NA_real_))
 })
@@ -917,4 +916,52 @@ test_that("custom source without player_type falls back to IP heuristic", {
   out <- get_projections(source = "custom", data = custom_df)
   expect_equal(out$player_type[out$name == "Pitcher"], "pitcher")
   expect_equal(out$player_type[out$name == "Batter"], "batter")
+})
+
+# ---------------------------------------------------------------------------
+# Column names match scoring categories
+# ---------------------------------------------------------------------------
+
+steamer_fixture <- function() {
+  testthat::local_mocked_bindings(
+    .fetch_projections_api = function(url) {
+      side <- if (grepl("stats=bat", url)) "bat" else "pit"
+      load_fixture(paste0("projections-steamer-", side, ".json"))
+    },
+    .package = "rotostats"
+  )
+  suppressMessages(get_projections("steamer"))
+}
+
+test_that("every category FanGraphs projects is found under its scored name", {
+  testthat::skip_if_not_installed("jsonlite")
+  proj <- steamer_fixture()
+  cols <- toupper(names(proj))
+  not_projected <- c("XFIP", "SIERA", "XERA") # absent from the Steamer feed
+
+  for (cat in CANONICAL_BATTING_CATEGORIES) {
+    col <- match(.resolve_source_col(RATE_STAT_FORMULAS, cat), cols)
+    expect_false(is.na(col) || anyNA(proj[proj$player_type == "batter", col]), info = cat)
+  }
+  for (cat in setdiff(CANONICAL_PITCHER_CATEGORIES, not_projected)) {
+    col <- match(.resolve_source_col(RATE_STAT_FORMULAS, cat), cols)
+    expect_false(is.na(col) || anyNA(proj[proj$player_type == "pitcher", col]), info = cat)
+  }
+})
+
+test_that("get_projections() output is valued for K, K/9, and K% without renaming", {
+  testthat::skip_if_not_installed("jsonlite")
+  proj <- steamer_fixture()
+  bat <- c("HR", "K%_BATTER")
+  pit <- c("K", "K/9", "SO/BB", "K%_PITCHER")
+  hist <- rate_history()
+  hist$team_season[["K%_BATTER"]] <- 0.22
+  hist$team_season[["K%_PITCHER"]] <- 0.23
+  out <- suppressMessages(sgp(
+    proj, rate_denoms(c(bat, pit)),
+    league_history = hist, league_config = rate_config(bat, pit)
+  ))
+  is_pit <- out$player_type == "pitcher"
+  for (cat in bat) expect_false(anyNA(out[[paste0("sgp_", cat)]][!is_pit]), info = cat)
+  for (cat in pit) expect_false(anyNA(out[[paste0("sgp_", cat)]][is_pit]), info = cat)
 })
