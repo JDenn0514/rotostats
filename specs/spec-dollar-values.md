@@ -92,12 +92,18 @@ Any other `units` value aborts with `rotostats_error_invalid_valuation_units`.
 
 ```r
 total_budget  <- config$n_teams * config$budget     # total league-wide budget
-n_h           <- nrow(hitter_subset_of_valuation)    # all unique rostered hitters
-n_p           <- nrow(pitcher_subset_of_valuation)   # all unique rostered pitchers
+hitters       <- rostered & player_type == "batter"   # `rostered` column
+pitchers      <- rostered & player_type == "pitcher"
+n_h           <- sum(hitters)
+n_p           <- sum(pitchers)
 
 alloc_h <- total_budget * config$budget_split - n_h * 1
 alloc_p <- total_budget * (1 - config$budget_split) - n_p * 1
 ```
+
+Only rows with `rostered = TRUE` receive money: they get the $1 minimum and share the
+allocatable budget. Unrostered rows stay in the output at $0. A two-way player has one
+batter row and one pitcher row, each priced on its own side.
 
 Abort with `rotostats_error_negative_allocatable_budget` if `alloc_h ≤ 0` or
 `alloc_p ≤ 0`. This indicates that $1 minimums exhaust the budget for one group —
@@ -112,7 +118,7 @@ Players compete for budget within their group (hitters for `alloc_h`, pitchers f
 value, plus the $1 minimum.
 
 ```r
-# For each player i:
+# For each rostered player i (unrostered: dollars_m[i] <- 0):
 val[i]  <- max(total_col[i], 0)
 
 # Hitters:
@@ -135,12 +141,14 @@ the total allocatable budget.
 ```r
 alloc_total <- total_budget - (n_h + n_p) * 1
 
-dollars_pvm[i] <- total_pvm[i] * alloc_total + 1
+# rostered players only; unrostered rows are $0
+share[i]       <- total_pvm[i] / sum(total_pvm[rostered])
+dollars_pvm[i] <- share[i] * alloc_total + 1
 ```
 
-`sum(total_pvm[j]) = 1.0` by construction (from pvm's sum-to-1 invariant), so
-`sum(dollars_pvm[j]) = alloc_total + (n_h + n_p) = total_budget`. Budget reconciliation
-holds by construction for PVM.
+`total_pvm` sums to 1 over every returned row, and some unrostered players have a positive
+share, so shares are rescaled over the rostered rows. `sum(dollars_pvm)` then equals
+`alloc_total + (n_h + n_p) = total_budget` by construction.
 
 For SGP and z-score, budget reconciliation holds only approximately — floating-point
 accumulation may introduce sub-dollar error. Emit `rotostats_warning_budget_reconciliation`
@@ -466,7 +474,7 @@ the default will systematically misprice all pitchers relative to all hitters. U
 `calibrate_budget_split()` when league history is available.
 
 **3. PVM budget reconciliation depends on pvm() sum-to-1 invariant.**
-`sum(total_pvm[j]) = 1.0` must hold for the PVM budget to reconcile. Any violation in
+`sum(share[j]) = 1.0` over rostered rows must hold for the PVM budget to reconcile. Any violation in
 `pvm()` (floating-point accumulation, sub-replacement handling edge cases) propagates
 directly to `sum(dollars_pvm) ≠ total_budget`. The pvm() `rotostats_warning_pvm_sum`
 guard is the upstream defense; `dollar_values()` adds `rotostats_warning_budget_reconciliation`

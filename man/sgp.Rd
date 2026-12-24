@@ -78,18 +78,11 @@ registry entry aborts with \code{rotostats_error_unknown_rate_stat_formula};
 a malformed override aborts with \code{rotostats_error_invalid_rate_stat_formula}.}
 }
 \value{
-A plain \code{data.frame} (no attributes) with:
-\describe{
-\item{\verb{sgp_<CAT>}}{One numeric column per scored category, named
-\verb{sgp_<CAT>} where \verb{<CAT>} is the uppercase category name
-(e.g., \code{sgp_HR}, \code{sgp_ERA}, \code{sgp_AVG}).  Column order matches
-\code{names(denominators)}.  Players missing a scored category column, or
-with 0 / NA projected playing time for a rate stat, receive \code{NA} in
-that column.}
-\item{\code{total_sgp}}{\code{rowSums()} across all \verb{sgp_<CAT>} columns
-(\code{na.rm = FALSE}).  \code{NA} when any per-category SGP is \code{NA}.}
-}
-Row order matches \code{projections}.
+A tibble in the shared layout described in \link{valuation_output}:
+\verb{sgp_<CAT>} per scored category in the order of \code{names(denominators)}, then
+\code{total_sgp}. A category is \code{NA} for the other side, when its column is
+missing, or when a rate stat has no projected playing time; \code{total_sgp}
+skips \code{NA}s.
 }
 \description{
 Converts per-player projected statistics into SGP (Standings Gain Points)
@@ -146,14 +139,10 @@ help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 \code{"inverse"}; AVG and K/9 are \code{"standard"}).
 }
 
-\subsection{Column names for slash-containing categories}{
+\subsection{Column names}{
 
-Rate stats whose category name contains a forward slash (\code{K/9}, \code{BB/9},
-\code{HR/9}) would produce invalid R column names under the standard
-\verb{sgp_<CAT>} convention. \code{sgp()} substitutes \code{/} with \verb{_per_} and
-lowercases the result, yielding \code{sgp_k_per_9}, \code{sgp_bb_per_9}, and
-\code{sgp_hr_per_9}. Non-slash categories preserve the uppercase convention
-(\code{sgp_HR}, \code{sgp_ERA}).
+Value columns are \verb{sgp_<CAT>} with the category exactly as scored, so
+names containing \code{/} or \verb{\%} need backticks: \code{x$`sgp_K/9`}.
 }
 
 \subsection{\code{total_sgp}}{
@@ -201,31 +190,6 @@ league's hold rules.
 how denominators are calibrated from historical team-season standings data.
 }
 }
-\section{Warnings}{
-
-
-\code{sgp()} may emit one or both of the following warnings via
-\code{\link[cli]{cli_warn}}:
-
-\subsection{rotostats_warning_missing_category_column}{
-A scored category column is entirely absent from \code{projections} —
-the affected \code{sgp_<CAT>} column is filled with \code{NA} for all
-players. Emitted once per missing category (Step 8).
-}
-
-\subsection{rotostats_warning_zero_playing_time}{
-A player has 0 or \code{NA} projected IP (when ERA or WHIP is scored) or
-projected AB (when AVG is scored) — that player's rate-stat SGP is set to
-\code{NA}. Emitted at Steps 14a, 14c, and 14d respectively. The message
-names the affected player(s).
-}
-
-To suppress only one class, use
-\code{withCallingHandlers(rotostats_warning_missing_category_column = ...)}
-or \code{withCallingHandlers(rotostats_warning_zero_playing_time = ...)}
-independently.
-}
-
 \examples{
 # Toy example: two counting categories, three players
 history <- list(

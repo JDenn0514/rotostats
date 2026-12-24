@@ -1,6 +1,7 @@
 # Valuation output schema
 
-> **Status:** Draft for review. Nothing here is implemented.
+> **Status:** Approved and implemented. The table below describes the state before the
+> change; `?valuation_output` is the reference for the current layout.
 > **Covers:** `sgp()`, `zaa()`, `zar()`, `par()`, `pvm()`, and the tables inside
 > `replacement_level()`. **Unblocks:** `dollar_values()`.
 

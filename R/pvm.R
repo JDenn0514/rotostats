@@ -164,35 +164,16 @@
 #'   \code{"WHIP"}, \code{"AVG"}); values are the fixed reference statistics
 #'   (e.g., \code{c(ERA = 4.20, WHIP = 1.30, AVG = 0.265)}). Names not in
 #'   scored categories abort with \code{rotostats_error_category_mismatch}.
-#' @return A plain \code{data.frame} with one row per rostered player. Row
-#'   order matches \code{attr(replacement, "projections")} restricted to
-#'   rostered players.
+#' @return A tibble in the shared layout described in [valuation_output]:
+#'   `pvm_<CAT>` per scored category, the player's share of the league pool,
+#'   then `total_pvm`, the weighted sum of those shares. With
+#'   `sub_replacement = "clip"` shares lie in \[0, 1\] and sum to 1 per
+#'   category; with `"negative"` the positive shares sum to 1. With
+#'   `include_raw = TRUE`, `contrib_<CAT>` columns (contribution above
+#'   replacement before volume weighting) precede them. Categories of the
+#'   other side are `NA`.
 #'
-#'   Columns (in order):
-#'   \describe{
-#'     \item{\code{contrib_[CAT]}}{(only when \code{include_raw = TRUE}) Raw
-#'       above-replacement contribution for each scored category, after
-#'       sign-flipping inverse categories and applying \code{sub_replacement}
-#'       mode but before volume-weighting or normalization. One column per
-#'       scored category, named \code{contrib_<CAT>} (uppercase). Batters have
-#'       \code{NA} for pitcher-only categories; pitchers have \code{NA} for
-#'       batter-only categories.}
-#'     \item{\code{pvm_[CAT]}}{Proportional pool share for each scored
-#'       category, named \code{pvm_<CAT>} (uppercase). Under
-#'       \code{sub_replacement = "clip"}: values in \eqn{[0, 1]}, summing to
-#'       1.0 per category. Under \code{"negative"}: positive values sum to
-#'       1.0; sub-replacement players have negative values. Batters have
-#'       \code{NA} for pitcher categories and vice-versa.}
-#'     \item{\code{total_pvm}}{CAT%-weighted sum of \code{pvm_[CAT]} columns.
-#'       Cross-role \code{NA} cells are treated as 0 in the weighted sum, so
-#'       \code{total_pvm} is always finite for every rostered player.}
-#'   }
-#'
-#'   The returned data frame carries two attributes:
-#'   \describe{
-#'     \item{\code{attr(result, "units")}}{\code{"budget_fraction"}}
-#'     \item{\code{attr(result, "anchor")}}{\code{"replacement"}}
-#'   }
+#'   The attribute `cat_pct` holds the category weights used for `total_pvm`.
 #'
 #' @section Warnings:
 #'
@@ -837,42 +818,22 @@ pvm <- function(
   # ---------------------------------------------------------------------------
   # Step 10 — Assemble output data frame
   # ---------------------------------------------------------------------------
-  # pvm columns: named pvm_<CAT>
-  pvm_cols <- as.data.frame(
-    pvm_mat,
-    row.names = seq_len(n_rostered)
-  )
-  names(pvm_cols) <- paste0("pvm_", scored_cats)
-  pvm_cols$total_pvm <- total_pvm_vec
-
-  if (include_raw) {
-    contrib_df <- as.data.frame(
-      contrib[, scored_cats, drop = FALSE],
-      row.names = seq_len(n_rostered)
-    )
-    names(contrib_df) <- paste0("contrib_", scored_cats)
-    result <- cbind(contrib_df, pvm_cols)
-  } else {
-    result <- pvm_cols
-  }
-
-  # Prepend player_type column (mirrors par() / zar() convention).
-  result <- cbind(
-    data.frame(
-      player_type = ifelse(is_pitcher_row, "pitcher", "batter"),
-      stringsAsFactors = FALSE
+  result <- .valuation_output(
+    source = rostered_proj,
+    values = c(
+      if (include_raw) .value_columns(contrib, "contrib", scored_cats),
+      .value_columns(pvm_mat, "pvm", scored_cats),
+      list(total_pvm = total_pvm_vec)
     ),
-    result
+    config = config,
+    units = "budget_fraction",
+    anchor = "replacement",
+    player_type = ifelse(is_pitcher_row, "pitcher", "batter"),
+    position = rostered_positions,
+    rostered = .rostered_flag(replacement)[rostered_mask]
   )
-
-  # Preserve row identity from rostered projection rows
-  rownames(result) <- rownames(rostered_proj)
-
-  # ---------------------------------------------------------------------------
-  # Step 11 — Attach output attributes
-  # ---------------------------------------------------------------------------
-  attr(result, "units")  <- "budget_fraction"
-  attr(result, "anchor") <- "replacement"
+  # Category weights behind total_pvm; they sum to 1
+  attr(result, "cat_pct") <- stats::setNames(cw_vec, scored_cats)
 
   result
 }

@@ -48,33 +48,10 @@ pool label.}
 \item{...}{Reserved for future use. Forwarded to the internal \code{\link[=zaa]{zaa()}} call.}
 }
 \value{
-A plain \code{data.frame} with one row per rostered player in
-\code{attr(replacement, "position_assignments")}:
-\describe{
-\item{\code{player_id}}{(only when \code{player_id} is present in
-\code{attr(replacement, "projections")}) Player identifier, prepended
-as the first column.}
-\item{\code{zaa_<cat>}}{(only when \code{include_raw = TRUE}) Per-category
-within-position z-score from \code{\link[=zaa]{zaa()}}, in \code{config$categories}
-order.}
-\item{\code{total_zaa}}{(only when \code{include_raw = TRUE}) Sum of
-\code{zaa_<cat>} across scored categories (\code{na.rm = FALSE}).}
-\item{\code{zar_<cat>}}{Per-category z-score above the replacement level.
-\code{NA} when the corresponding \code{zaa_<cat>} is \code{NA} or the
-player has no position assignment.}
-\item{\code{total_zar}}{\code{rowSums()} across all \code{zar_<cat>}
-columns with \code{na.rm = TRUE}. Mixed batter/pitcher pools carry
-\code{NA} for opposite-side categories (a batter has \code{NA} for
-ERA/WHIP; a pitcher has \code{NA} for AVG), and those \code{NA}s are
-treated as zero contribution so \code{total_zar} sums the categories
-each player actually participates in.}
-}
-
-The returned data frame carries two attributes:
-\describe{
-\item{\code{attr(result, "units")}}{\code{"zscore"}}
-\item{\code{attr(result, "anchor")}}{\code{"replacement"}}
-}
+A tibble in the shared layout described in \link{valuation_output}:
+\verb{zar_<CAT>} per scored category, then \code{total_zar}. With
+\code{include_raw = TRUE} the \code{\link[=zaa]{zaa()}} values precede them. Categories of the
+other side are \code{NA}, and \code{total_zar} skips \code{NA}s.
 }
 \description{
 Computes per-player, per-category z-scores above the replacement level by
@@ -144,6 +121,7 @@ config <- league_config(
 
 Other valuation: 
 \code{\link{par}()},
-\code{\link{pvm}()}
+\code{\link{pvm}()},
+\code{\link{valuation_output}}
 }
 \concept{valuation}

@@ -50,19 +50,12 @@ Ignored when \code{category_weight} is supplied.}
 \item{...}{Reserved for future use.}
 }
 \value{
-A data frame with one row per player in the selected pool, columns
-\verb{zaa_<CAT>} for each scored category in \code{config$categories} order, and
-\code{total_zaa}. Pitcher rows carry \code{NA} (not 0) in \verb{zaa_<batting_cat>}
-columns; batter rows carry \code{NA} in \verb{zaa_<pitcher_cat>} columns; this
-matches the per-side z-score scoping (each side is normalized only
-against same-side projection pools). \code{total_zaa} is \code{rowSums(..., na.rm = TRUE)} so cross-side \code{NA}s contribute 0 rather than
-propagating. If \code{player_id} is present in the working stats it is
-prepended as the first column, followed by a \code{player_type} column
-(\code{"batter"} / \code{"pitcher"}) used by downstream consumers and tests to
-subset rows by side. Three attributes are set:
+A tibble in the shared layout described in \link{valuation_output}:
+\verb{zaa_<CAT>} per scored category, then \code{total_zaa}. Each side is normalized
+only against its own pool, so categories of the other side are \code{NA}, and
+\code{total_zaa} skips \code{NA}s. Two further attributes are set:
 \describe{
-\item{\code{attr(result, "units")}}{\code{"zscore"}}
-\item{\code{attr(result, "anchor")}}{\code{"average"}}
+\item{\code{attr(result, "pool_labels")}}{Per-row pool used for the z-scores.}
 \item{\code{attr(result, "distribution")}}{List keyed by side
 (\code{batter}, \code{pitcher}); each side maps either category -> entry
 (flat schema, used for combined pools) or pool-label ->

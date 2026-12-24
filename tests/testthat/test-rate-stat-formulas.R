@@ -88,34 +88,6 @@ test_that("numerator_fn implements scale consistently (rate recomposes from sums
 })
 
 # ---------------------------------------------------------------------------
-# 2. .sgp_col_name() sanitizer behavior
-# ---------------------------------------------------------------------------
-
-test_that(".sgp_col_name() preserves case for non-slash names", {
-  expect_identical(rotostats:::.sgp_col_name("ERA"),   "sgp_ERA")
-  expect_identical(rotostats:::.sgp_col_name("WHIP"),  "sgp_WHIP")
-  expect_identical(rotostats:::.sgp_col_name("AVG"),   "sgp_AVG")
-  expect_identical(rotostats:::.sgp_col_name("FIP"),   "sgp_FIP")
-  expect_identical(rotostats:::.sgp_col_name("XFIP"),  "sgp_XFIP")
-  expect_identical(rotostats:::.sgp_col_name("SIERA"), "sgp_SIERA")
-  expect_identical(rotostats:::.sgp_col_name("XERA"),  "sgp_XERA")
-})
-
-test_that(".sgp_col_name() rewrites slash names to lowercase _per_ form", {
-  expect_identical(rotostats:::.sgp_col_name("K/9"),  "sgp_k_per_9")
-  expect_identical(rotostats:::.sgp_col_name("BB/9"), "sgp_bb_per_9")
-  expect_identical(rotostats:::.sgp_col_name("HR/9"), "sgp_hr_per_9")
-})
-
-test_that(".sgp_col_name() is vectorized and preserves order", {
-  cats <- c("ERA", "K/9", "WHIP", "BB/9", "AVG")
-  expect_identical(
-    rotostats:::.sgp_col_name(cats),
-    c("sgp_ERA", "sgp_k_per_9", "sgp_WHIP", "sgp_bb_per_9", "sgp_AVG")
-  )
-})
-
-# ---------------------------------------------------------------------------
 # 3. .validate_rate_stat_formulas() invariants
 # ---------------------------------------------------------------------------
 

@@ -65,7 +65,7 @@ graph TD
     subgraph ZAA_LAYER["ZAA Layer"]
         ZAA_BODY["zaa() body\nV1–V7 validation\npool construction\nper-pool z-scores\ntotal_zaa scaling\ndistribution attr"]
         POP_SD[".pop_sd()\npopulation SD\ndenominator n"]
-        ZAA_COL[".zaa_col_name()\ncolumn sanitizer\nzaa_HR / zaa_bb_per_9"]
+        ZAA_COL[".valuation_output()\nshared output tibble\nzaa_HR / zaa_BB/9"]
     end
 
     subgraph ZAR_LAYER["ZAR Layer"]
@@ -377,7 +377,6 @@ graph TD
 | V7: combined-pool warning | Fires when auto-weights are applied to a combined pitcher pool with differing SP/RP category counts | `cli`, `rlang` | **YES — new** |
 | Per-pool z-score loop | Iterates unique pool labels × categories; counting path uses pop mean/SD; rate path uses volume-weight + re-standardization | `.pop_sd()`, `INVERSE_CATEGORIES` | **YES — new** |
 | `.pop_sd()` | Population SD with denominator n (never `stats::sd()`); used for both counting and rate re-standardization | base R | **YES — new** |
-| `.zaa_col_name()` | Sanitizes category names: slashes → `_per_` (lowercase); matches `sgp` column convention | base R | **YES — new** |
 | `distribution` attr assembly | Nested (pool → category) when positional; flat (category only) when combined; `sd_vol` present for rate stats only | — | **YES — new** |
 | `total_zaa` scaling | `rowSums(na.rm=FALSE)`; per-pool multiplier from `weight_method` or `category_weight`; only `total_zaa` is scaled, per-category columns never touched | — | **YES — new** |
 
@@ -649,7 +648,7 @@ graph TD
 | `R/zar.R` — `zar()` | Z-scores above replacement; calls `zaa()` internally and subtracts per-position replacement-band z-score; SP/RP always use separate baselines; `include_raw` flag prepends `zaa_*` columns; `attr(., "units") = "zscore"`, `attr(., "anchor") = "replacement"` | `zaa()`, `INVERSE_CATEGORIES`, `cli`, `rlang`, `checkmate`, `stats::setNames` | No |
 | `R/zaa.R` — `zaa()` | Z-scores above average; per-player per-category z-scores vs within-position mean; pool-definition semantics (positional vs combined for hitters, split/combined/none for pitchers); `attr(result, "distribution")` stores per-pool per-category `{mean, sd, sd_vol?}`; internal building block for `zar()` | `INVERSE_CATEGORIES` constant, `cli`, `rlang`, `checkmate`, `stats::setNames` | No |
 | `R/zaa.R` — `.pop_sd()` | Population SD helper (denominator n, never `stats::sd()`); used for both counting-stat z-scores and rate-stat re-standardization | base R | No |
-| `R/zaa.R` — `.zaa_col_name()` | Column name sanitizer: `zaa_HR`, `zaa_ERA`, `zaa_bb_per_9`; slashes replaced with `_per_` and lowercased, matching `sgp` convention | base R | No |
+| `R/valuation-output.R` — `.valuation_output()` | Builds the shared output tibble for `sgp()`, `zaa()`, `zar()`, `par()`, `pvm()`; see `?valuation_output` |
 | `R/par.R` — `par()` | Per-player PAR (Points Above Replacement) in SGP units; delegates all SGP computation to `sgp()`, subtracts position-specific replacement SGP, applies band calibration check | `sgp.R`, `replacement.R` (produces `replacement` arg), `cli`, `stats` | No |
 | `R/replacement.R` — `replacement_level()` | Per-position replacement-level estimator; boundary-band + state-hash cycle detection loop | `replacement_internal.R`, `replacement_params.R`, `league-config.R`, `sgp.R`, `cli`, `checkmate`, `rlang`, `stats`, `stringi` | No |
 | `R/replacement.R` — `replacement_from_prices()` | Price-based replacement estimator; no projections or band computation | `replacement_internal.R`, `cli`, `checkmate`, `rlang`, `stringi` | No |
@@ -830,9 +829,10 @@ multiplier.
 
 | Column | Type | Condition | Description |
 |---|---|---|---|
-| `player_id` | character/numeric | Present when `player_id` exists in working stats | Player identifier, first column |
-| `zaa_<CAT>` | numeric | Always | Per-category z-score for each category in `config$categories` order; column name uses `_per_` for slash categories (e.g., `zaa_bb_per_9`) |
-| `total_zaa` | numeric | Always | Sum of per-category z-scores; `NA` when any `zaa_<cat>` is `NA` and `weight_method = "none"` |
+| `player_id`, `player_name` | as supplied | When present in working stats | Player identity, first columns |
+| `player_type`, `position` | character | Always; `position` only when it can be determined | Side and position the row is valued at |
+| `zaa_<CAT>` | numeric | Always | Per-category z-score for each category in `config$categories` order; the category is used exactly as scored (e.g., `` `zaa_BB/9` ``) |
+| `total_zaa` | numeric | Always | Sum of the row's own-side z-scores; never `NA` |
 
 Output attributes:
 
@@ -883,7 +883,7 @@ matches `stats` row order when `replacement = NULL`.
 | Surface | Location |
 |---|---|
 | Implementation | `R/zaa.R` |
-| Internal helpers | `.pop_sd()`, `.zaa_col_name()` in `R/zaa.R` |
+| Internal helpers | `.pop_sd()` in `R/zaa.R`; `.valuation_output()` in `R/valuation-output.R` |
 | `INVERSE_CATEGORIES` constant | `R/inverse-categories.R` |
 | Replacement level (produces `replacement` arg) | `R/replacement.R` |
 | Error/warning class registry | `plans/error-messages.md` |
@@ -1012,7 +1012,7 @@ delegated to `zaa()` and surface unchanged to the caller.
 | Surface | Location |
 |---|---|
 | Implementation | `R/zar.R` |
-| Internal building block | `R/zaa.R` (`zaa()`, `.pop_sd()`, `.zaa_col_name()`) |
+| Internal building block | `R/zaa.R` (`zaa()`, `.pop_sd()`) |
 | Replacement level (produces `replacement` arg) | `R/replacement.R` |
 | `INVERSE_CATEGORIES` constant | `R/inverse-categories.R` |
 | Error/warning class registry | `plans/error-messages.md` |

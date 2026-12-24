@@ -56,7 +56,36 @@
   pitcher percentages; `BB` for `SO/BB`). `replacement_level()` and `zaa()`
   abort with `rotostats_error_missing_column` otherwise.
 
+* `sgp()`, `zaa()`, `zar()`, `par()`, and `pvm()` now return tibbles in one
+  shared layout, described in `?valuation_output`:
+
+  * Identity columns come first: `player_id`, `player_name`, `player_type`,
+    `position` (not `sgp()`), and `rostered` (`zar()`, `par()`, `pvm()`).
+  * Category columns use the category exactly as scored: `` `sgp_K/9` ``
+    replaces `sgp_k_per_9`, and likewise for `zaa_`, `zar_`, and `par_`.
+  * All outputs carry `units`, `anchor`, `batting_categories`, and
+    `pitcher_categories` attributes. `pvm()` adds `cat_pct`, its category
+    weights. `zaa()`'s `position_labels` attribute is now the `position` column.
+  * `par()` leaves out players that custom `position_assignments` give no
+    position, as `zar()` and `pvm()` already did.
+  * `replacement_stats` and `cliff_metric` from `replacement_level()` and
+    `replacement_from_prices()` are tibbles too.
+
+  Tibbles do not simplify: use `x[["col"]]` where `x[, "col"]` was used.
+
+* `httr2` 1.1.0 or later is required; `get_projections()` already failed with
+  older versions.
+
+## New features
+
+* `replacement_level()` marks the players who fill the league's roster spots,
+  combo slots (`UTIL`, `MI`, `CI`) included. `zar()`, `par()`, and `pvm()`
+  return the flag as `rostered`, identical across methods.
+
 ## Bug fixes
+
+* `zaa(stats = )` splits `pos_eligibility` on `"|"`, the separator the rest of
+  the package uses. Multi-position players had formed pools of their own.
 
 * `replacement_level()`, `zaa()`, `zar()`, `pvm()`, and `par()` now support
   every rate stat that `sgp()` does. Previously OBP, SLG, OPS, K/9, and

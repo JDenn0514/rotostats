@@ -95,35 +95,16 @@ Names must be uppercase scored rate-stat category names (e.g., \code{"ERA"},
 scored categories abort with \code{rotostats_error_category_mismatch}.}
 }
 \value{
-A plain \code{data.frame} with one row per rostered player. Row
-order matches \code{attr(replacement, "projections")} restricted to
-rostered players.
+A tibble in the shared layout described in \link{valuation_output}:
+\verb{pvm_<CAT>} per scored category, the player's share of the league pool,
+then \code{total_pvm}, the weighted sum of those shares. With
+\code{sub_replacement = "clip"} shares lie in [0, 1] and sum to 1 per
+category; with \code{"negative"} the positive shares sum to 1. With
+\code{include_raw = TRUE}, \verb{contrib_<CAT>} columns (contribution above
+replacement before volume weighting) precede them. Categories of the
+other side are \code{NA}.
 
-Columns (in order):
-\describe{
-\item{\code{contrib_[CAT]}}{(only when \code{include_raw = TRUE}) Raw
-above-replacement contribution for each scored category, after
-sign-flipping inverse categories and applying \code{sub_replacement}
-mode but before volume-weighting or normalization. One column per
-scored category, named \code{contrib_<CAT>} (uppercase). Batters have
-\code{NA} for pitcher-only categories; pitchers have \code{NA} for
-batter-only categories.}
-\item{\code{pvm_[CAT]}}{Proportional pool share for each scored
-category, named \code{pvm_<CAT>} (uppercase). Under
-\code{sub_replacement = "clip"}: values in \eqn{[0, 1]}, summing to
-1.0 per category. Under \code{"negative"}: positive values sum to
-1.0; sub-replacement players have negative values. Batters have
-\code{NA} for pitcher categories and vice-versa.}
-\item{\code{total_pvm}}{CAT\%-weighted sum of \code{pvm_[CAT]} columns.
-Cross-role \code{NA} cells are treated as 0 in the weighted sum, so
-\code{total_pvm} is always finite for every rostered player.}
-}
-
-The returned data frame carries two attributes:
-\describe{
-\item{\code{attr(result, "units")}}{\code{"budget_fraction"}}
-\item{\code{attr(result, "anchor")}}{\code{"replacement"}}
-}
+The attribute \code{cat_pct} holds the category weights used for \code{total_pvm}.
 }
 \description{
 Computes per-player, per-category proportional shares of above-replacement
@@ -257,6 +238,7 @@ cfg <- league_config(
 
 Other valuation: 
 \code{\link{par}()},
+\code{\link{valuation_output}},
 \code{\link{zar}()}
 }
 \concept{valuation}

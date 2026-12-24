@@ -58,33 +58,10 @@
 #'   \code{category_weight} is supplied.
 #' @param ... Reserved for future use. Forwarded to the internal [zaa()] call.
 #'
-#' @return A plain \code{data.frame} with one row per rostered player in
-#'   \code{attr(replacement, "position_assignments")}:
-#'   \describe{
-#'     \item{\code{player_id}}{(only when \code{player_id} is present in
-#'       \code{attr(replacement, "projections")}) Player identifier, prepended
-#'       as the first column.}
-#'     \item{\code{zaa_<cat>}}{(only when \code{include_raw = TRUE}) Per-category
-#'       within-position z-score from [zaa()], in \code{config$categories}
-#'       order.}
-#'     \item{\code{total_zaa}}{(only when \code{include_raw = TRUE}) Sum of
-#'       \code{zaa_<cat>} across scored categories (\code{na.rm = FALSE}).}
-#'     \item{\code{zar_<cat>}}{Per-category z-score above the replacement level.
-#'       \code{NA} when the corresponding \code{zaa_<cat>} is \code{NA} or the
-#'       player has no position assignment.}
-#'     \item{\code{total_zar}}{\code{rowSums()} across all \code{zar_<cat>}
-#'       columns with \code{na.rm = TRUE}. Mixed batter/pitcher pools carry
-#'       \code{NA} for opposite-side categories (a batter has \code{NA} for
-#'       ERA/WHIP; a pitcher has \code{NA} for AVG), and those \code{NA}s are
-#'       treated as zero contribution so \code{total_zar} sums the categories
-#'       each player actually participates in.}
-#'   }
-#'
-#'   The returned data frame carries two attributes:
-#'   \describe{
-#'     \item{\code{attr(result, "units")}}{\code{"zscore"}}
-#'     \item{\code{attr(result, "anchor")}}{\code{"replacement"}}
-#'   }
+#' @return A tibble in the shared layout described in [valuation_output]:
+#'   `zar_<CAT>` per scored category, then `total_zar`. With
+#'   `include_raw = TRUE` the [zaa()] values precede them. Categories of the
+#'   other side are `NA`, and `total_zar` skips `NA`s.
 #'
 #' @section Sign convention:
 #' ERA, WHIP, and all [inverse_categories()] are negated (inherited via
@@ -343,41 +320,7 @@ zar <- function(
   # Step 3 — Identify each player's valuation position
   # ---------------------------------------------------------------------------
 
-  # Prefer the per-row position_labels attribute emitted by zaa() — it
-  # preserves positional alignment with zaa_result, so two-way players
-  # (e.g. Shohei Ohtani) keep their side-specific position labels instead
-  # of collapsing to whichever label comes first for that player_id in
-  # position_assignments. These labels are the raw position_assignments
-  # values (SP/RP/C/1B/OF/DH/…), which are the keys used in zar_repl.
-  zaa_position_labels <- attr(zaa_result, "position_labels")
-
-  if (
-    !is.null(zaa_position_labels) &&
-      length(zaa_position_labels) == nrow(zaa_result)
-  ) {
-    player_positions <- as.character(zaa_position_labels)
-  } else {
-    # Fallback: legacy by-name lookup against position_assignments (used when
-    # zaa_result came from an older/external path without pool_labels). This
-    # path collapses duplicate player_ids — acceptable for single-side pools.
-    if (is.data.frame(position_assignments)) {
-      pa_pools <- stats::setNames(
-        as.character(position_assignments$pool_label),
-        as.character(position_assignments$player_id)
-      )
-    } else {
-      pa_pools <- stats::setNames(
-        as.character(position_assignments),
-        names(position_assignments)
-      )
-    }
-
-    if ("player_id" %in% names(zaa_result)) {
-      player_positions <- pa_pools[as.character(zaa_result$player_id)]
-    } else {
-      player_positions <- pa_pools[seq_len(nrow(zaa_result))]
-    }
-  }
+  player_positions <- zaa_result$position
 
   # ---------------------------------------------------------------------------
   # Step 4 — Subtract replacement-band z-score per player, per category
@@ -428,43 +371,23 @@ zar <- function(
   # Step 6 — Assemble output data frame
   # ---------------------------------------------------------------------------
 
-  result_list <- list()
+  # zaa() leaves out unassigned players; drop them from the flag too
+  assigned <- !is.na(.assigned_positions(
+    position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+  ))
 
-  if ("player_id" %in% names(zaa_result)) {
-    result_list[["player_id"]] <- zaa_result[["player_id"]]
-  }
-
-  # Carry per-row player_type ("batter" / "pitcher") through from zaa() so
-  # downstream consumers can subset rows by side without re-deriving from
-  # position labels. Aligned positionally with zar_matrix rows.
-  if ("player_type" %in% names(zaa_result)) {
-    result_list[["player_type"]] <- zaa_result[["player_type"]]
-  }
-
-  if (include_raw) {
-    for (col in zaa_col_names) {
-      result_list[[col]] <- zaa_result[[col]]
-    }
-    result_list[["total_zaa"]] <- zaa_result[["total_zaa"]]
-  }
-
-  for (col in zar_col_names) {
-    result_list[[col]] <- unname(zar_matrix[, col])
-  }
-  result_list[["total_zar"]] <- unname(total_zar)
-
-  result <- as.data.frame(
-    result_list,
-    row.names = seq_len(n_players),
-    check.names = FALSE
+  .valuation_output(
+    source = zaa_result,
+    values = c(
+      if (include_raw) as.list(zaa_result[c(zaa_col_names, "total_zaa")]),
+      .value_columns(zar_matrix, "zar", categories),
+      list(total_zar = total_zar)
+    ),
+    config = config,
+    units = "zscore",
+    anchor = "replacement",
+    player_type = zaa_result$player_type,
+    position = player_positions,
+    rostered = .rostered_flag(replacement)[assigned]
   )
-
-  # ---------------------------------------------------------------------------
-  # Step 7 — Attach output attributes
-  # ---------------------------------------------------------------------------
-
-  attr(result, "units") <- "zscore"
-  attr(result, "anchor") <- "replacement"
-
-  result
 }

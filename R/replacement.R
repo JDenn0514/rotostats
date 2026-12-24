@@ -125,8 +125,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'     \item{`params`}{Named list — convergence info, band/cliff settings,
 #'       iteration count, stat_units.}
 #'   }
-#'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`,
-#'   `converged`, `iterations`, `delta`.
+#'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`
+#'   (one per projection row), `rostered` (logical, one per row: inside the
+#'   league's roster spots, combo slots included), `converged`, `iterations`,
+#'   `delta`.
 #'
 #' @seealso `replacement_from_prices()`, `default_replacement_params`,
 #'   `rate_stat_denominators()`, `league_config()`, `sgp_denominators()`
@@ -1078,9 +1080,9 @@ replacement_level <- function(
   )
 
   result <- format_replacement_output(
-    replacement_stats = repl_stats_df,
+    replacement_stats = tibble::as_tibble(repl_stats_df),
     positional_adjustments = scarcity_premium,
-    cliff_metric = cliff_metric_df,
+    cliff_metric = tibble::as_tibble(cliff_metric_df),
     two_way_players = two_way_players,
     pool_diagnostics = pool_diagnostics,
     method = "boundary_band",
@@ -1092,6 +1094,14 @@ replacement_level <- function(
   attr(result, "config") <- config
   attr(result, "projections") <- stored_projections
   attr(result, "position_assignments") <- new_assignments
+  attr(result, "rostered") <- .rostered_rows(
+    score = composite_score,
+    positions = unname(new_assignments),
+    eligibility = projections$POS_ELIGIBILITY,
+    n_teams = config$n_teams,
+    roster_slots = config$roster_slots,
+    pitcher_slots = pitcher_slots_named
+  )
   attr(result, "converged") <- converged
   attr(result, "iterations") <- pass
   attr(result, "delta") <- delta
@@ -1423,9 +1433,9 @@ replacement_from_prices <- function(
 
   # Step 7: Construct output
   result <- format_replacement_output(
-    replacement_stats = repl_stats_df,
+    replacement_stats = tibble::as_tibble(repl_stats_df),
     positional_adjustments = scarcity_premium,
-    cliff_metric = cliff_metric_df,
+    cliff_metric = tibble::as_tibble(cliff_metric_df),
     two_way_players = character(0L),
     pool_diagnostics = list(position_sd_ratio = NULL),
     method = "prices",

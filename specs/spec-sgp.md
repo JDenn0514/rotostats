@@ -425,10 +425,10 @@ Returns a data frame with one row per player:
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `sgp_[cat]` | numeric | SGP per category; one column per scored category. Non-slash category names preserve case (`sgp_ERA`, `sgp_FIP`, `sgp_HR`). Slash-containing rate-stat categories (`K/9`, `BB/9`, `HR/9`) are sanitized to lowercase `_per_` form (`sgp_k_per_9`, `sgp_bb_per_9`, `sgp_hr_per_9`) to keep results round-trippable through `data.frame()` |
+| `sgp_[cat]` | numeric | SGP per category; one column per scored category. The category name is used exactly as scored (`` `sgp_K/9` ``) |
 | `total_sgp` | numeric | Sum of `sgp_[cat]` across all scored categories |
 
-No output attributes. `attr(denominators, "rate_conversion")` on the input denominators is consumed at call time to detect method incompatibilities; no corresponding attribute is set on the output.
+Identity columns and attributes follow the shared layout in `?valuation_output`. `attr(denominators, "rate_conversion")` on the input denominators is consumed at call time to detect method incompatibilities; it is not copied to the output.
 
 ---
 

@@ -59,14 +59,10 @@
 #' help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 #' `"inverse"`; AVG and K/9 are `"standard"`).
 #'
-#' ## Column names for slash-containing categories
+#' ## Column names
 #'
-#' Rate stats whose category name contains a forward slash (`K/9`, `BB/9`,
-#' `HR/9`) would produce invalid R column names under the standard
-#' `sgp_<CAT>` convention. `sgp()` substitutes `/` with `_per_` and
-#' lowercases the result, yielding `sgp_k_per_9`, `sgp_bb_per_9`, and
-#' `sgp_hr_per_9`. Non-slash categories preserve the uppercase convention
-#' (`sgp_HR`, `sgp_ERA`).
+#' Value columns are `sgp_<CAT>` with the category exactly as scored, so
+#' names containing `/` or `%` need backticks: `` x$`sgp_K/9` ``.
 #'
 #' ## `total_sgp`
 #'
@@ -157,41 +153,11 @@
 #'   registry entry aborts with `rotostats_error_unknown_rate_stat_formula`;
 #'   a malformed override aborts with `rotostats_error_invalid_rate_stat_formula`.
 #'
-#' @return A plain `data.frame` (no attributes) with:
-#'   \describe{
-#'     \item{`sgp_<CAT>`}{One numeric column per scored category, named
-#'       `sgp_<CAT>` where `<CAT>` is the uppercase category name
-#'       (e.g., `sgp_HR`, `sgp_ERA`, `sgp_AVG`).  Column order matches
-#'       `names(denominators)`.  Players missing a scored category column, or
-#'       with 0 / NA projected playing time for a rate stat, receive `NA` in
-#'       that column.}
-#'     \item{`total_sgp`}{`rowSums()` across all `sgp_<CAT>` columns
-#'       (`na.rm = FALSE`).  `NA` when any per-category SGP is `NA`.}
-#'   }
-#'   Row order matches `projections`.
-#'
-#' @section Warnings:
-#'
-#' \code{sgp()} may emit one or both of the following warnings via
-#' \code{\link[cli]{cli_warn}}:
-#'
-#' \subsection{rotostats_warning_missing_category_column}{
-#'   A scored category column is entirely absent from \code{projections} —
-#'   the affected \code{sgp_<CAT>} column is filled with \code{NA} for all
-#'   players. Emitted once per missing category (Step 8).
-#' }
-#'
-#' \subsection{rotostats_warning_zero_playing_time}{
-#'   A player has 0 or \code{NA} projected IP (when ERA or WHIP is scored) or
-#'   projected AB (when AVG is scored) — that player's rate-stat SGP is set to
-#'   \code{NA}. Emitted at Steps 14a, 14c, and 14d respectively. The message
-#'   names the affected player(s).
-#' }
-#'
-#' To suppress only one class, use
-#' \code{withCallingHandlers(rotostats_warning_missing_category_column = ...)}
-#' or \code{withCallingHandlers(rotostats_warning_zero_playing_time = ...)}
-#' independently.
+#' @return A tibble in the shared layout described in [valuation_output]:
+#'   `sgp_<CAT>` per scored category in the order of `names(denominators)`, then
+#'   `total_sgp`. A category is `NA` for the other side, when its column is
+#'   missing, or when a rate stat has no projected playing time; `total_sgp`
+#'   skips `NA`s.
 #'
 #' @seealso
 #' \code{sgp_denominators()} for calibrating the denominators consumed by
@@ -470,7 +436,7 @@ sgp <- function(
     if (!is.null(f_check) && !is.null(f_check$components)) next
     src_col_for_check <- .resolve_source_col(effective_registry, cat)
     if (!src_col_for_check %in% names(projections)) {
-      col_name <- .sgp_col_name(cat)
+      col_name <- paste0("sgp_", cat)
       cli::cli_warn(
         paste0(
           "Scored category {.val {cat}} requires column {.val {src_col_for_check}} ",
@@ -692,7 +658,7 @@ sgp <- function(
   }
 
   # Pre-allocate named list of SGP vectors keyed by sanitized column name.
-  sgp_col_names <- .sgp_col_name(scored_cats)
+  sgp_col_names <- paste0("sgp_", scored_cats)
   sgp_cols <- stats::setNames(
     vector("list", length(scored_cats)),
     sgp_col_names
@@ -700,7 +666,7 @@ sgp <- function(
 
   # ---- Counting stats (Step 13) -------------------------------------------
   for (cat in count_cats) {
-    col_sgp <- .sgp_col_name(cat)
+    col_sgp <- paste0("sgp_", cat)
     if (cat %in% missing_cats) {
       sgp_cols[[col_sgp]] <- rep(NA_real_, n_players)
     } else {
@@ -722,7 +688,7 @@ sgp <- function(
   warned_denom_cols <- character(0L)
 
   for (cat in rate_cats) {
-    col_sgp <- .sgp_col_name(cat)
+    col_sgp <- paste0("sgp_", cat)
 
     if (cat %in% missing_cats) {
       sgp_cols[[col_sgp]] <- rep(NA_real_, n_players)
@@ -806,20 +772,18 @@ sgp <- function(
   # -------------------------------------------------------------------------
   # Step 15 — Assemble result data frame
   # -------------------------------------------------------------------------
-  result <- as.data.frame(
-    sgp_cols,
-    row.names = seq_len(n_players),
-    check.names = FALSE
-  )
+  total <- rowSums(do.call(cbind, sgp_cols), na.rm = TRUE)
 
-  # total_sgp: rowSums with na.rm = TRUE so cross-side NAs (and absent-stat
-  # NAs) do not poison the total. Matches zaa()/zar()/par()/pvm() design.
-  result$total_sgp <- rowSums(
-    result[, sgp_col_names, drop = FALSE],
-    na.rm = TRUE
+  # total_sgp uses na.rm = TRUE so cross-side NAs (and absent-stat NAs) do not
+  # poison the total. Matches zaa()/zar()/par()/pvm() design.
+  .valuation_output(
+    source = projections,
+    values = c(sgp_cols, list(total_sgp = total)),
+    config = league_config,
+    units = "sgp",
+    anchor = "none",
+    player_type = if (!all(is.na(row_side))) row_side
   )
-
-  result
 }
 
 # ---------------------------------------------------------------------------

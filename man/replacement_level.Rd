@@ -154,8 +154,10 @@ vector of within-position SD / global SD per scored category.}
 \item{\code{params}}{Named list — convergence info, band/cliff settings,
 iteration count, stat_units.}
 }
-Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments},
-\code{converged}, \code{iterations}, \code{delta}.
+Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments}
+(one per projection row), \code{rostered} (logical, one per row: inside the
+league's roster spots, combo slots included), \code{converged}, \code{iterations},
+\code{delta}.
 }
 \description{
 Computes per-position replacement-level stat lines that serve as the
