@@ -152,9 +152,8 @@ test_that("TS-06: AVG replacement = sum(H)/sum(AB), not mean(AVG)", {
   result_line <- fn(
     band_df     = band_df,
     scored_cats = c("HR", "R", "RBI", "SB", "AVG"),
-    rate_cats   = "AVG",
-    include_ip  = FALSE,
-    include_ab  = TRUE
+    rate_vols   = c(AVG = "AB"),
+    aux_cols    = "AB"
   )
   # sum(H)/sum(AB) = (0.240*350 + 0.250*420 + 0.260*480) / (350+420+480)
   #                = (84 + 105 + 124.8) / 1250 = 313.8 / 1250 = 0.25104
@@ -180,9 +179,8 @@ test_that("TS-07: ERA and WHIP replacement = IP-weighted mean", {
   result_line <- fn(
     band_df     = band_df,
     scored_cats = c("W", "K", "SV", "ERA", "WHIP"),
-    rate_cats   = c("ERA", "WHIP"),
-    include_ip  = TRUE,
-    include_ab  = FALSE
+    rate_vols   = c(ERA = "IP", WHIP = "IP"),
+    aux_cols    = "IP"
   )
   # Weighted ERA = (3.20*180 + 3.60*170 + 4.00*155) / (180+170+155)
   #              = (576 + 612 + 620) / 505 = 1808/505 = 3.580198...
@@ -567,23 +565,20 @@ test_that("TS-26: wrong column type → error", {
   )
 })
 
-test_that("TS-27: unknown rate stat → error", {
-  # ROUTE-BACK NOTE (tester respawn 2026-04-17):
-  # BABIP was added to RATE_STAT_DENOMINATORS (builder BUG-2 fix), so it no longer
-  # triggers rotostats_error_unknown_rate_stat. The dispatch instruction was to
-  # change this to "FOO", but "FOO" is not in RATE_STAT_DENOMINATORS either, so the
-  # step-32 guard (which only fires for stats IN RATE_STAT_DENOMINATORS that are
-  # somehow absent from rate_lookup) will never fire for "FOO" either.
-  # Root issue: the step-32 guard in replacement.R is dead code -- rate_lookup is
-  # initialized FROM RATE_STAT_DENOMINATORS, so any stat in known_rate_stats_upper
-  # will always be in rate_lookup. The condition `!cat %in% names(rate_lookup)` can
-  # never be TRUE for a known rate stat.
-  # This test is SKIPPED pending builder fix to the step-32 guard logic.
-  # Route: builder must fix the guard so rotostats_error_unknown_rate_stat is
-  # reachable. One approach: the guard should check whether a stat that LOOKS like
-  # a rate stat (values in [0,1] range or name-based heuristic) but is NOT in
-  # RATE_STAT_DENOMINATORS AND not in user-supplied rate_denominators should error.
-  skip("TS-27 skipped: rotostats_error_unknown_rate_stat guard is dead code (step-32 in replacement.R); route to builder for fix")
+test_that("TS-27: rate stats listed in mixed case (xFIP) are scorable", {
+  # The old denominator guard compared XFIP with the table's "xFIP" spelling
+  # and aborted with rotostats_error_unknown_rate_stat.
+  proj <- make_projections_data(seed = 42L)
+  proj$XFIP <- proj$ERA
+  cfg <- league_config(
+    n_teams            = cfg_mixed_12$n_teams,
+    roster_slots       = cfg_mixed_12$roster_slots,
+    pitcher_slots      = cfg_mixed_12$pitcher_slots,
+    batting_categories = cfg_mixed_12$batting_categories,
+    pitcher_categories = c("K", "ERA", "XFIP")
+  )
+  rs <- replacement_level(proj, config = cfg)$replacement_stats
+  expect_equal(rs$XFIP, rs$ERA)
 })
 
 test_that("TS-28: pool too small → error", {

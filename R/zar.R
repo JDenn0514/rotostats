@@ -258,6 +258,8 @@ zar <- function(
       batting_categories
     }
 
+    side_rate_vols <- .rate_volume_cols(toupper(side_categories), side_key)
+
     # Get the replacement stat row for this position (use toupper for safety)
     repl_row <- replacement_stats[
       toupper(replacement_stats$position) == toupper(pos),
@@ -302,39 +304,22 @@ zar <- function(
         next
       }
 
-      if (cat_upper %in% INVERSE_CATEGORIES) {
-        # ---- ERA/WHIP-family: negate and volume-weight by IP ----
-        repl_ip_col <- names(repl_row)[toupper(names(repl_row)) == "IP"]
-        if (length(repl_ip_col) == 0L) {
-          # IP absent for this position row — propagate NA
+      vol_col <- unname(side_rate_vols[cat_upper])
+      if (!is.na(vol_col)) {
+        # ---- Rate stat: volume-weight; negate when lower is better ----
+        repl_vol_col <- names(repl_row)[toupper(names(repl_row)) == vol_col]
+        if (length(repl_vol_col) == 0L) {
+          # Volume absent for this position row — propagate NA
           repl_z_vec[cat] <- NA_real_
           next
         }
-        repl_ip <- repl_row[[repl_ip_col[1L]]]
-
-        z_raw_repl <- -(repl_c - dist_entry$mean) / dist_entry$sd
-        z_vol_repl <- z_raw_repl * repl_ip
-
-        if (
-          is.null(dist_entry$sd_vol) ||
-            is.na(dist_entry$sd_vol) ||
-            dist_entry$sd_vol == 0
-        ) {
-          repl_z_vec[cat] <- if (is.na(z_vol_repl)) NA_real_ else 0
-        } else {
-          repl_z_vec[cat] <- z_vol_repl / dist_entry$sd_vol
-        }
-      } else if (cat_upper == "AVG") {
-        # ---- AVG: no negation, volume-weight by AB ----
-        repl_ab_col <- names(repl_row)[toupper(names(repl_row)) == "AB"]
-        if (length(repl_ab_col) == 0L) {
-          repl_z_vec[cat] <- NA_real_
-          next
-        }
-        repl_ab <- repl_row[[repl_ab_col[1L]]]
+        repl_vol <- repl_row[[repl_vol_col[1L]]]
 
         z_raw_repl <- (repl_c - dist_entry$mean) / dist_entry$sd
-        z_vol_repl <- z_raw_repl * repl_ab
+        if (cat_upper %in% INVERSE_CATEGORIES) {
+          z_raw_repl <- -z_raw_repl
+        }
+        z_vol_repl <- z_raw_repl * repl_vol
 
         if (
           is.null(dist_entry$sd_vol) ||

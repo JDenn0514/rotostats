@@ -107,8 +107,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   \describe{
 #'     \item{`replacement_stats`}{data.frame — one row per position (positions
 #'       with `roster_slots > 0`, plus SP and RP).  Columns: `position`,
-#'       one column per scored category, `IP` for pitcher rows, `AB` for batter
-#'       rows when AVG/OBP/SLG scored, `n_band_players`, `cliff_detected`.}
+#'       one column per scored category, the volume columns behind the scored
+#'       rate stats (`IP` for pitcher rows; `AB`, `PA`, `TBF`, `BB` as
+#'       needed; see [rate_stat_denominators()]), `OBP` and `SLG` when `OPS`
+#'       is scored, `n_band_players`, `cliff_detected`.}
 #'     \item{`positional_adjustments`}{Named numeric vector of scarcity
 #'       premiums by position, or `NULL` on pass 1 when
 #'       `positional_adjustment_method = "sgp"`.}
@@ -300,31 +302,46 @@ replacement_level <- function(
   # Step 27: Normalize column names to uppercase
   names(projections) <- toupper(names(projections))
 
-  # Build merged rate denominator lookup
-  rate_lookup <- RATE_STAT_DENOMINATORS
   if (!is.null(rate_denominators)) {
     names(rate_denominators) <- toupper(names(rate_denominators))
-    rate_lookup <- c(rate_lookup, rate_denominators)
-    # later entries override earlier (rate_denominators wins)
-    rate_lookup <- rate_lookup[!duplicated(names(rate_lookup), fromLast = TRUE)]
   }
 
   # Determine required columns
   batting_cats_upper <- toupper(config$batting_categories)
   pitcher_cats_upper <- toupper(config$pitcher_categories)
   cats_upper         <- c(batting_cats_upper, pitcher_cats_upper)
-  needs_ab <- any(
-    c("AVG", "OBP", "SLG", "OPS", "WOBA", "K%", "BB%") %in% batting_cats_upper
-  )
-  needs_ip <- length(pitcher_cats_upper) > 0L
 
-  stats_required <- union(
-    cats_upper,
-    c(
-      if (needs_ip) "IP" else character(0L),
-      if (needs_ab) "AB" else character(0L)
-    )
+  # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
+  batter_rate_vols  <- .rate_volume_cols(
+    batting_cats_upper, "batter", rate_denominators
   )
+  pitcher_rate_vols <- .rate_volume_cols(
+    pitcher_cats_upper, "pitcher", rate_denominators
+  )
+  projections <- .add_rate_source_cols(projections, cats_upper)
+
+  batter_vol_cols <- unique(c(
+    if (length(batter_rate_vols) > 0L) "AB",
+    batter_rate_vols
+  ))
+  pitcher_vol_cols <- unique(c(
+    if (length(pitcher_cats_upper) > 0L) "IP",
+    pitcher_rate_vols
+  ))
+  stats_required <- unique(c(cats_upper, pitcher_vol_cols, batter_vol_cols))
+
+  # Unscored components of multi-component stats (OBP/SLG for OPS). Carried on
+  # the replacement lines for par(); optional in `projections`.
+  .component_vols <- function(cats) {
+    comp <- .rate_component_cols(cats)
+    comp[
+      !names(comp) %in% cats_upper &
+        names(comp) %in% names(projections) &
+        comp %in% names(projections)
+    ]
+  }
+  batter_comp_vols  <- .component_vols(batting_cats_upper)
+  pitcher_comp_vols <- .component_vols(pitcher_cats_upper)
   id_cols_required <- c("PLAYER_ID", "PLAYER_NAME", "POS_ELIGIBILITY", "LEAGUE")
 
   # Step 29: Check for missing columns
@@ -384,28 +401,6 @@ replacement_level <- function(
       }
     }
     projections <- projections[keep, , drop = FALSE]
-  }
-
-  # Step 32: Rate stat denominator lookup
-  # Any scored category that is a known rate stat must resolve in rate_lookup.
-  # Use RATE_STAT_DENOMINATORS (the canonical set) as the membership test so
-  # new rate stats added to RATE_STAT_DENOMINATORS are automatically covered
-  # without requiring a parallel update to a hardcoded list here.
-  known_rate_stats_upper <- toupper(names(RATE_STAT_DENOMINATORS))
-  for (cat in cats_upper) {
-    if (cat %in% known_rate_stats_upper) {
-      if (!cat %in% names(rate_lookup)) {
-        cli::cli_abort(
-          c(
-            "Rate stat {.val {cat}} is not in the rate-stat denominator lookup.",
-            "i" = "Supply the denominator via {.code rate_denominators = c({cat} = \"AB\")}.",
-            "i" = "See {.fn rate_stat_denominators} for the built-in lookup."
-          ),
-          class = "rotostats_error_unknown_rate_stat",
-          call = call_env
-        )
-      }
-    }
   }
 
   # -------------------------------------------------------------------------
@@ -537,10 +532,6 @@ replacement_level <- function(
   old_repl_stats_vec <- NULL
   delta <- NA_real_
   sgp_result <- NULL
-
-  # Determine which stats are counted (non-rate) vs rate
-  rate_cats_scored <- intersect(cats_upper, names(rate_lookup))
-  count_cats_scored <- setdiff(cats_upper, rate_cats_scored)
 
   repeat {
     # -----------------------------------------------------------------------
@@ -771,16 +762,20 @@ replacement_level <- function(
       }
 
       # Compute replacement stat line for B_final
-      include_ip <- is_pitcher_pos || "IP" %in% cats_upper
-      include_ab <- !is_pitcher_pos && needs_ab
-
       band_df <- projections[B_final, , drop = FALSE]
       repl_line <- compute_replacement_stat_line(
         band_df = band_df,
         scored_cats = if (is_pitcher_pos) pitcher_cats_upper else batting_cats_upper,
-        rate_cats = rate_cats_scored,
-        include_ip = include_ip,
-        include_ab = include_ab
+        rate_vols = if (is_pitcher_pos) {
+          c(pitcher_rate_vols, pitcher_comp_vols)
+        } else {
+          c(batter_rate_vols, batter_comp_vols)
+        },
+        aux_cols = if (is_pitcher_pos) {
+          c("IP", pitcher_vol_cols, pitcher_comp_vols)
+        } else {
+          c(batter_vol_cols, batter_comp_vols)
+        }
       )
 
       n_band <- length(B_final)
@@ -804,19 +799,13 @@ replacement_level <- function(
     }
 
     # Determine which aux columns exist across all position rows
-    has_ip_col <- any(vapply(
-      repl_stats_list,
-      function(r) "IP" %in% names(r),
-      logical(1L)
-    ))
-    has_ab_col <- any(vapply(
-      repl_stats_list,
-      function(r) "AB" %in% names(r),
-      logical(1L)
-    ))
+    aux_cols_all <- setdiff(
+      unique(unlist(lapply(repl_stats_list, names))),
+      c(cats_upper, "n_band_players", "cliff_detected")
+    )
     aux_cols_all <- c(
-      if (has_ip_col) "IP" else character(0L),
-      if (has_ab_col) "AB" else character(0L)
+      intersect(c("IP", "AB"), aux_cols_all),
+      setdiff(aux_cols_all, c("IP", "AB"))
     )
 
     # Assemble replacement_stats data frame with uniform columns
@@ -841,7 +830,8 @@ replacement_level <- function(
         vals[["n_band_players"]] <- as.integer(row[["n_band_players"]])
         vals[["cliff_detected"]] <- as.logical(row[["cliff_detected"]])
         vals[["position"]] <- pos
-        as.data.frame(vals, stringsAsFactors = FALSE)
+        # check.names = FALSE keeps names such as "K/9" intact
+        as.data.frame(vals, stringsAsFactors = FALSE, check.names = FALSE)
       })
     )
 
@@ -965,7 +955,7 @@ replacement_level <- function(
     # Flatten repl_stats to numeric vector for delta computation
     new_repl_stats_vec <- unlist(
       repl_stats_df[,
-        intersect(c(cats_upper, "IP", "AB"), names(repl_stats_df)),
+        intersect(c(cats_upper, aux_cols_all), names(repl_stats_df)),
         drop = FALSE
       ],
       use.names = FALSE
@@ -1052,7 +1042,8 @@ replacement_level <- function(
     repl_stats_df <- .normalize_repl_stats(
       repl_stats_df,
       cats_upper,
-      active_pitcher_pos
+      active_pitcher_pos,
+      rate_cats = c(names(batter_rate_vols), names(pitcher_rate_vols))
     )
   }
 
@@ -1383,7 +1374,7 @@ replacement_from_prices <- function(
     rbind,
     lapply(names(repl_rows_list), function(pos) {
       row <- repl_rows_list[[pos]]
-      df <- as.data.frame(row, stringsAsFactors = FALSE)
+      df <- as.data.frame(row, stringsAsFactors = FALSE, check.names = FALSE)
       for (cat in cats_upper) {
         if (cat %in% names(df)) df[[cat]] <- as.numeric(df[[cat]])
       }
@@ -1574,7 +1565,8 @@ replacement_from_prices <- function(
 .normalize_repl_stats <- function(
   repl_stats_df,
   cats_upper,
-  active_pitcher_pos
+  active_pitcher_pos,
+  rate_cats
 ) {
   # Normalize counting stats to full-season baselines
   # Batters: 600 PA (550 AB when PA unavailable); SP: 200 IP; RP: 70 IP
@@ -1592,7 +1584,7 @@ replacement_from_prices <- function(
       scale <- 200 / repl_stats_df$IP[i]
       for (cat in intersect(cats_upper, names(repl_stats_df))) {
         # Don't scale rate stats
-        if (!cat %in% c("ERA", "WHIP", "AVG", "OBP", "SLG", "OPS")) {
+        if (!cat %in% rate_cats) {
           repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
         }
       }
@@ -1604,7 +1596,7 @@ replacement_from_prices <- function(
     ) {
       scale <- 70 / repl_stats_df$IP[i]
       for (cat in intersect(cats_upper, names(repl_stats_df))) {
-        if (!cat %in% c("ERA", "WHIP", "AVG", "OBP", "SLG", "OPS")) {
+        if (!cat %in% rate_cats) {
           repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
         }
       }
@@ -1618,7 +1610,7 @@ replacement_from_prices <- function(
       ) {
         scale <- 550 / repl_stats_df$AB[i]
         for (cat in intersect(cats_upper, names(repl_stats_df))) {
-          if (!cat %in% c("ERA", "WHIP", "AVG", "OBP", "SLG", "OPS")) {
+          if (!cat %in% rate_cats) {
             repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
           }
         }

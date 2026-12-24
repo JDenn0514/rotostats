@@ -648,9 +648,11 @@ sgp <- function(
         pool_meta[[denom_col]] <- list(players = pool_df, denom_total = denom_total)
       }
       if (is.null(baselines[[child_name]])) {
-        player_rate  <- projections[[child_name]]
-        player_denom <- projections[[denom_col]]
-        num_total    <- sum(child$numerator_fn(player_rate, player_denom), na.rm = TRUE)
+        pool_df      <- pool_meta[[denom_col]]$players
+        num_total    <- sum(
+          child$numerator_fn(pool_df[[child_name]], pool_df[[denom_col]]),
+          na.rm = TRUE
+        )
         denom_total  <- pool_meta[[denom_col]]$denom_total
         baselines[[child_name]] <- num_total * child$scale / denom_total
       }
@@ -748,11 +750,17 @@ sgp <- function(
     player_denom <- projections[[denom_col]]
     zero_denom <- player_denom == 0 | is.na(player_denom)
 
-    if (any(zero_denom) && !denom_col %in% warned_denom_cols) {
+    # Only players on the category's own side: batters have no IP by design.
+    cat_side <- .cat_side(cat)
+    off_side <- !is.na(cat_side) & !is.na(row_side) &
+      row_side != "two_way" & row_side != cat_side
+    warn_rows <- zero_denom & !off_side
+
+    if (any(warn_rows) && !denom_col %in% warned_denom_cols) {
       zero_names <- if ("NAME" %in% names(projections)) {
-        projections$NAME[zero_denom]
+        projections$NAME[warn_rows]
       } else {
-        which(zero_denom)
+        which(warn_rows)
       }
       cli::cli_warn(
         paste0(
@@ -855,9 +863,11 @@ sgp <- function(
     player_num   <- child$numerator_fn(player_rate, player_denom)
 
     denom_total <- pool_meta[[denom_col]]$denom_total
+    # Numerator and denominator must come from the same pool of players.
+    pool_df     <- pool_meta[[denom_col]]$players
     num_total   <- sum(child$numerator_fn(
-      projections[[child_name]],
-      projections[[denom_col]]
+      pool_df[[child_name]],
+      pool_df[[denom_col]]
     ), na.rm = TRUE)
 
     blended  <- (num_total + player_num) * child$scale /

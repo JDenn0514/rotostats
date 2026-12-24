@@ -26,9 +26,10 @@ test_that("inverse_categories() returns a character vector", {
 
 test_that("inverse_categories() contains the starter list", {
   result <- inverse_categories()
-  starter <- c("ERA", "WHIP", "FIP", "XFIP", "SIERA", "XERA", "BB/9", "HR/9")
+  starter <- c("ERA", "WHIP", "FIP", "XFIP", "SIERA", "XERA", "BB/9", "HR/9",
+               "BB%_PITCHER", "K%_BATTER", "SO%_BATTER")
   expect_setequal(result, starter)
-  expect_length(result, 8L)
+  expect_length(result, 11L)
   expect_equal(length(result), length(unique(result)))
   expect_equal(result, toupper(result))
 })

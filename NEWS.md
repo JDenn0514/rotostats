@@ -48,7 +48,39 @@
   * `pool_sizes(config)`: the named-list element `$hitters` is now
     `$batters`.
 
+* `inverse_categories()` now includes `BB%_PITCHER`, `K%_BATTER`, and
+  `SO%_BATTER`.
+
+* Leagues that score a rate stat must supply its volume column in
+  `projections` (`PA` for `OBP`, `OPS`, and batter percentages; `TBF` for
+  pitcher percentages; `BB` for `SO/BB`). `replacement_level()` and `zaa()`
+  abort with `rotostats_error_missing_column` otherwise.
+
 ## Bug fixes
+
+* `replacement_level()`, `zaa()`, `zar()`, `pvm()`, and `par()` now support
+  every rate stat that `sgp()` does. Previously OBP, SLG, OPS, K/9, and
+  others were treated as counting stats in some or all of these functions, so
+  playing time was ignored. Values for leagues scoring those stats change.
+
+* `replacement_level()`: categories with a slash (`K/9`, `BB/9`, `HR/9`) no
+  longer vanish from `replacement_stats`, which had made their `zar()`
+  column all `NA`. Side-suffixed categories (`K%_BATTER`) are read from their
+  source column (`K%`) instead of aborting, and `XFIP` no longer aborts.
+
+* `par()`: categories whose replacement line lacked a volume or component
+  column (`OBP`, `OPS`) are no longer `NA` for every player, and category
+  names containing `%` no longer cause an error.
+
+* `sgp()`: the OPS baseline mixed a numerator over all projected players with
+  a denominator over the player pool only, distorting `sgp_OPS`. Both now use
+  the pool.
+
+* `pvm()`: `rate_pool = "pool_average"` and `"fixed_baseline"` no longer
+  reward low values of higher-is-better pitching rates such as K/9.
+
+* `sgp()`: the zero-playing-time warning no longer lists batters for having
+  no IP, or pitchers for having no AB.
 
 * `zar()` / `zaa()`: fix cross-side z-score contamination caused by the
   FanGraphs pitcher endpoint returning columns named `hr` / `r` / `avg`

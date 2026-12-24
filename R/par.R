@@ -258,7 +258,18 @@ par <- function(
   projections_marked <- projections
   projections_marked$.is_replacement <- FALSE
 
+  # sgp() reads side-suffixed stats (K%_PITCHER) from their source column (K%).
+  # Each replacement row belongs to one side, so at most one value is non-NA.
   repl_marked <- repl_stats
+  for (cat in intersect(names(repl_stats), names(RATE_STAT_FORMULAS))) {
+    src <- .resolve_source_col(RATE_STAT_FORMULAS, cat)
+    if (src != cat) {
+      repl_marked[[src]] <- dplyr::coalesce(
+        if (src %in% names(repl_marked)) repl_marked[[src]] else NA_real_,
+        repl_marked[[cat]]
+      )
+    }
+  }
   repl_marked$.is_replacement <- TRUE
 
   # 5b-5c. Align columns: drop extra repl columns, fill missing ones with NA
@@ -381,7 +392,11 @@ par <- function(
   # ---------------------------------------------------------------------------
   # Step 10 — Compute total_par
   # ---------------------------------------------------------------------------
-  par_df <- as.data.frame(par_cols, row.names = seq_len(nrow(projections)))
+  par_df <- as.data.frame(
+    par_cols,
+    row.names = seq_len(nrow(projections)),
+    check.names = FALSE # keep names such as par_K%_BATTER intact
+  )
   par_col_names <- paste0("par_", scored_cats)
   par_df$total_par <- rowSums(
     par_df[, par_col_names, drop = FALSE],

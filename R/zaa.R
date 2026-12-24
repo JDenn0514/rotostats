@@ -295,6 +295,7 @@ zaa <- function(
   batting_categories <- working_config$batting_categories
   pitcher_categories <- working_config$pitcher_categories
   categories <- working_config$categories
+  working_stats <- .add_rate_source_cols(working_stats, categories)
   stats_cols <- toupper(names(working_stats))
   cat_upper <- toupper(categories)
   missing_cats <- categories[!cat_upper %in% stats_cols]
@@ -310,26 +311,20 @@ zaa <- function(
     )
   }
 
-  # Rate-stat denominator columns: IP for INVERSE_CATEGORIES, AB for AVG
-  has_inv <- any(cat_upper %in% INVERSE_CATEGORIES)
-  has_avg <- "AVG" %in% cat_upper
-
-  if (has_inv && !"IP" %in% toupper(names(working_stats))) {
+  # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
+  rate_vols <- list(
+    batter  = .rate_volume_cols(toupper(batting_categories), "batter"),
+    pitcher = .rate_volume_cols(toupper(pitcher_categories), "pitcher")
+  )
+  missing_vols <- setdiff(
+    unlist(rate_vols, use.names = FALSE),
+    toupper(names(working_stats))
+  )
+  if (length(missing_vols) > 0L) {
     cli::cli_abort(
       c(
-        "Column {.code IP} is required for rate-stat scoring but is absent from {.arg stats}.",
-        "i" = "Add full-season projected IP to {.arg stats}."
-      ),
-      class = "rotostats_error_missing_column",
-      call = rlang::caller_env()
-    )
-  }
-
-  if (has_avg && !"AB" %in% toupper(names(working_stats))) {
-    cli::cli_abort(
-      c(
-        "Column {.code AB} is required for AVG scoring but is absent from {.arg stats}.",
-        "i" = "Add full-season projected AB to {.arg stats}."
+        "Column{?s} {.code {missing_vols}} {?is/are} required for rate-stat scoring but absent from {.arg stats}.",
+        "i" = "Add full-season projected {missing_vols} to {.arg stats}."
       ),
       class = "rotostats_error_missing_column",
       call = rlang::caller_env()
@@ -596,10 +591,6 @@ zaa <- function(
   # Same shape as zaa_col_names so we can index by category index.
   zaa_col_by_cat <- stats::setNames(zaa_col_names, categories)
 
-  # Per-category rate-stat flag for the union; the side loops select their
-  # own slice via match() into this vector.
-  is_rate_cat_all <- toupper(categories) %in% c(INVERSE_CATEGORIES, "AVG")
-
   # Get unique pool labels
   unique_pools <- unique(pool_labels)
 
@@ -628,11 +619,11 @@ zaa <- function(
       cat_upper_i <- toupper(cat)
       col_name <- upper_col_map[cat_upper_i]
       zaa_col <- zaa_col_by_cat[[cat]]
-      # Rate-stat flag for this category, taken from the union slice.
-      is_rate_cat_i <- is_rate_cat_all[match(cat, categories)]
+      # Volume column for rate stats; NA for counting stats.
+      denom_col_upper <- unname(rate_vols[[side_key]][cat_upper_i])
       cat_values <- pool_data[[col_name]]
 
-      if (isTRUE(is_rate_cat_i)) {
+      if (!is.na(denom_col_upper)) {
         # ------------------------------------------------------------------
         # Step 2a — Rate stat: raw z-score (unweighted)
         # ------------------------------------------------------------------
@@ -647,7 +638,7 @@ zaa <- function(
             # Lower is better: negate so positive z = positive standings
             z_raw <- -(cat_values - mean_c) / sd_c
           } else {
-            # AVG: higher is better, no negation
+            # Higher is better, no negation
             z_raw <- (cat_values - mean_c) / sd_c
           }
         }
@@ -655,7 +646,6 @@ zaa <- function(
         # ------------------------------------------------------------------
         # Step 2b — Volume-weight and re-standardize
         # ------------------------------------------------------------------
-        denom_col_upper <- if (cat_upper_i == "AVG") "AB" else "IP"
         denom_col <- upper_col_map[denom_col_upper]
         denom_values <- pool_data[[denom_col]]
 

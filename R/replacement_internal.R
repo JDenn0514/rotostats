@@ -107,9 +107,11 @@ compute_positional_adjustments <- function(
   }
 
   positions <- replacement_stats$position
-  scored_cats <- setdiff(
+  # Only scored categories: replacement_stats also carries volume columns
+  # (IP, AB, PA, ...) and unscored rate components.
+  scored_cats <- intersect(
     names(replacement_stats),
-    c("position", "n_band_players", "cliff_detected", "IP", "AB")
+    toupper(c(config$batting_categories, config$pitcher_categories))
   )
   roster_slots <- config$roster_slots
 
@@ -188,7 +190,7 @@ compute_positional_adjustments <- function(
         # so (NA - 0) = NA and mean(c(NA,...), na.rm=TRUE) returns NaN when
         # all values in the vector are NA.  Filtering to valid cats prevents NaN.
         valid_cats <- scored_cats[!is.na(pos_stats[scored_cats])]
-        inverse_cats <- intersect(valid_cats, c("ERA", "WHIP"))
+        inverse_cats <- intersect(valid_cats, INVERSE_CATEGORIES)
         normal_cats <- setdiff(valid_cats, inverse_cats)
 
         premium_normal <- if (length(normal_cats) > 0L) {
@@ -254,7 +256,7 @@ compute_positional_adjustments <- function(
       if (length(pos_set) == 0L || is.null(global_repl)) {
         return(NULL)
       }
-      inverse_cats <- intersect(scored_cats, c("ERA", "WHIP"))
+      inverse_cats <- intersect(scored_cats, INVERSE_CATEGORIES)
       for (pos in pos_set) {
         idx <- match(pos, replacement_stats$position)
         pos_stats <- as.numeric(replacement_stats[
@@ -869,14 +871,14 @@ detect_cliff <- function(
 
 # compute_replacement_stat_line()
 # Compute the replacement stat line for band players at a single position.
-# Counting stats: simple mean.  ERA/WHIP: IP-weighted.  AVG: AB-weighted.
+# Counting stats: simple mean.  Rate stats: weighted by their volume column.
 #
 # Args:
 #   band_df      data.frame — rows for band players (projections subset)
 #   scored_cats  character vector — category names
-#   rate_cats    character vector — names of rate stats
-#   include_ip   logical — always include IP for pitchers
-#   include_ab   logical — include AB for batters when AVG/OBP in cats
+#   rate_vols    named character vector — rate stat -> volume column, for the
+#                scored rate stats and any unscored components to report
+#   aux_cols     character vector — volume columns to report as band means
 #
 # Returns: named numeric vector of replacement stats
 
@@ -884,42 +886,30 @@ detect_cliff <- function(
 compute_replacement_stat_line <- function(
   band_df,
   scored_cats,
-  rate_cats,
-  include_ip,
-  include_ab
+  rate_vols,
+  aux_cols
 ) {
-  out <- stats::setNames(rep(NA_real_, length(scored_cats)), scored_cats)
+  stat_cols <- union(scored_cats, names(rate_vols))
+  out <- stats::setNames(rep(NA_real_, length(stat_cols)), stat_cols)
 
-  for (cat in scored_cats) {
+  for (cat in stat_cols) {
     if (!cat %in% names(band_df)) {
       next
     }
-    if (cat == "ERA" && "IP" %in% names(band_df)) {
-      ip_sum <- sum(band_df$IP, na.rm = TRUE)
-      if (ip_sum > 0) {
-        out["ERA"] <- sum(band_df$ERA * band_df$IP, na.rm = TRUE) / ip_sum
-      }
-    } else if (cat == "WHIP" && "IP" %in% names(band_df)) {
-      ip_sum <- sum(band_df$IP, na.rm = TRUE)
-      if (ip_sum > 0) {
-        out["WHIP"] <- sum(band_df$WHIP * band_df$IP, na.rm = TRUE) / ip_sum
-      }
-    } else if (cat == "AVG" && "AB" %in% names(band_df)) {
-      ab_sum <- sum(band_df$AB, na.rm = TRUE)
-      if (ab_sum > 0) {
-        out["AVG"] <- sum(band_df$AVG * band_df$AB, na.rm = TRUE) / ab_sum
+    vol_col <- unname(rate_vols[cat])
+    if (!is.na(vol_col) && vol_col %in% names(band_df)) {
+      vol_sum <- sum(band_df[[vol_col]], na.rm = TRUE)
+      if (vol_sum > 0) {
+        out[cat] <- sum(band_df[[cat]] * band_df[[vol_col]], na.rm = TRUE) /
+          vol_sum
       }
     } else {
       out[cat] <- mean(band_df[[cat]], na.rm = FALSE)
     }
   }
 
-  if (include_ip && "IP" %in% names(band_df)) {
-    out["IP"] <- mean(band_df$IP, na.rm = FALSE)
-  }
-
-  if (include_ab && "AB" %in% names(band_df)) {
-    out["AB"] <- mean(band_df$AB, na.rm = FALSE)
+  for (col in setdiff(intersect(aux_cols, names(band_df)), stat_cols)) {
+    out[col] <- mean(band_df[[col]], na.rm = FALSE)
   }
 
   out
@@ -968,7 +958,7 @@ compute_pool_zscores <- function(
   z_matrix <- matrix(0.0, nrow = n, ncol = length(scored_cats))
   colnames(z_matrix) <- scored_cats
 
-  inverse_cats <- intersect(scored_cats, c("ERA", "WHIP"))
+  inverse_cats <- intersect(scored_cats, INVERSE_CATEGORIES)
 
   for (cat in scored_cats) {
     if (!cat %in% names(projections)) {
@@ -1099,7 +1089,7 @@ assert_zero_sum <- function(
 
 #' @noRd
 compute_par_at_pos <- function(player_row, repl_row, scored_cats) {
-  inverse_cats <- intersect(scored_cats, c("ERA", "WHIP"))
+  inverse_cats <- intersect(scored_cats, INVERSE_CATEGORIES)
   normal_cats <- setdiff(scored_cats, inverse_cats)
 
   par_normal <- if (length(normal_cats) > 0L) {
