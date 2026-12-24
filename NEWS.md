@@ -109,6 +109,12 @@
 
 ## Bug fixes
 
+* `pvm()`: stats of the other side, such as home runs allowed by pitchers or
+  strikeouts by batters, no longer count toward a category's pool. With
+  `get_projections()` output, shares of `R`, `HR`, and `SO` summed to well
+  under 1, so those categories were underweighted in `total_pvm`. The
+  `contrib_<CAT>` columns of the other side are now `NA`, as documented.
+
 * `zaa(stats = )` splits `pos_eligibility` on `"|"`, the separator the rest of
   the package uses. Multi-position players had formed pools of their own.
 

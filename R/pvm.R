@@ -541,6 +541,18 @@ pvm <- function(
   }
   is_batter_row <- !is_pitcher_row
 
+  # Blank a column for rows of the other side. Projections can carry such
+  # stats, e.g. home runs allowed for pitchers or strikeouts for batters; they
+  # must not count toward the category's pool.
+  own_side <- function(x, cat) {
+    if (!cat %in% pitcher_categories) {
+      x[is_pitcher_row] <- NA_real_
+    } else if (!cat %in% batting_categories) {
+      x[is_batter_row] <- NA_real_
+    }
+    x
+  }
+
   # ---------------------------------------------------------------------------
   # Compute position-weighted replacement stat line RS[c]
   # ---------------------------------------------------------------------------
@@ -607,6 +619,7 @@ pvm <- function(
   for (cat in scored_cats) {
     player_stat <- rostered_proj[[cat]]
     if (is.null(player_stat)) player_stat <- rep(NA_real_, n_rostered)
+    player_stat <- own_side(player_stat, cat)
     if (cat %in% inverse_cats) {
       # ERA, WHIP: lower is better → RS[c] - PS[i,c]
       raw_contrib[, cat] <- RS[cat] - player_stat
@@ -631,7 +644,7 @@ pvm <- function(
   # use 1.
   volume_of <- function(cat) {
     vol <- rostered_proj[[rate_vols[[cat]]]]
-    if (is.null(vol)) rep(NA_real_, n_rostered) else vol
+    if (is.null(vol)) rep(NA_real_, n_rostered) else own_side(vol, cat)
   }
   volume_weight <- function(vol) {
     pos <- !is.na(vol) & vol > 0
