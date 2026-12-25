@@ -17,6 +17,7 @@ pop_sd <- function(x) sqrt(mean((x - mean(x))^2))
 #   config            — league_config
 #   stat_units        — "raw_projected" (or caller-supplied for error tests)
 #   position_assignments — named character vector: player_id -> position
+#   rostered          — TRUE for every player
 # ---------------------------------------------------------------------------
 make_repl <- function(projections, config,
                       stat_units = "raw_projected",
@@ -25,6 +26,7 @@ make_repl <- function(projections, config,
   attr(repl, "projections")  <- projections
   attr(repl, "config")       <- config
   attr(repl, "stat_units")   <- stat_units
+  attr(repl, "rostered")     <- rep(TRUE, NROW(projections))
   if (!is.null(position_assignments)) {
     attr(repl, "position_assignments") <- position_assignments
   }

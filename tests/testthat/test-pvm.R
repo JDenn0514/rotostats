@@ -75,7 +75,7 @@ test_that("TS-PVM-3: sum-to-1 per category under clip mode; no warnings", {
   expect_true(length(pvm_cols) > 0L, info = "at least one pvm_ column expected")
 
   for (col in pvm_cols) {
-    s   <- sum(result[[col]], na.rm = TRUE)
+    s   <- sum(result[[col]][result$rostered], na.rm = TRUE)
     dev <- abs(s - 1.0)
     expect_lt(dev, 1e-10,
               label = paste0("sum-to-1 deviation for ", col, ": ", dev,
@@ -95,7 +95,7 @@ test_that("TS-PVM-4: positive-only sum-to-1 per category under negative mode; ne
 
   pvm_cols <- grep("^pvm_", names(result), value = TRUE)
   for (col in pvm_cols) {
-    vals <- result[[col]]
+    vals <- result[[col]][result$rostered]
     non_na <- vals[!is.na(vals)]
     positive_sum <- sum(non_na[non_na > 0])
     dev <- abs(positive_sum - 1.0)
@@ -676,8 +676,8 @@ test_that("stats of the other side do not enter the pools", {
       expect_equal(res, value(repl$clean), info = paste(rate_pool, sub))
       expect_true(all(is.na(res$contrib_HR[!bat])))
       expect_true(all(is.na(res$contrib_SO[bat])))
-      expect_equal(sum(pmax(res$pvm_HR[bat], 0)), 1)
-      expect_equal(sum(pmax(res$pvm_SO[!bat], 0)), 1)
+      expect_equal(sum(pmax(res$pvm_HR[bat & res$rostered], 0)), 1)
+      expect_equal(sum(pmax(res$pvm_SO[!bat & res$rostered], 0)), 1)
     }
   }
 })

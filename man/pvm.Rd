@@ -44,7 +44,9 @@ gets 0.12, each pitcher category gets 0.08.
 categories (abort with \code{rotostats_error_category_mismatch} if
 any category is missing); values must sum to 1.0 within 1e-10 (abort
 with \code{rotostats_error_cat_pct_sum} otherwise). Names coverage is
-checked before the sum.
+checked before the sum. Repeated names (ignoring letter case) and
+negative or missing weights abort with
+\code{rotostats_error_invalid_parameter}.
 }}
 
 \item{rate_pool}{Character scalar. One of \code{"ip_weighted"} (default),
@@ -59,7 +61,7 @@ by the player's volume over the rostered mean, e.g.
 the pool. Stays in raw stat space — no SGP infrastructure required.
 \item \code{"pool_average"}: Zola extras method. For each rate stat,
 an extras value is computed relative to the mean stat of
-above-replacement players:
+above-replacement rostered players:
 \eqn{IP \times (mean\_pool\_ERA - player\_ERA) / 9} for ERA;
 \eqn{IP \times (mean\_pool\_WHIP - player\_WHIP)} for WHIP;
 \eqn{AB \times (player\_AVG - mean\_pool\_AVG)} for AVG.
@@ -79,12 +81,12 @@ not interchangeable; Monte Carlo thresholds are calibrated per-option.}
 replacement stat line in a given category.
 \itemize{
 \item \code{"clip"}: sub-replacement contributions are floored at 0.
-All \code{pvm_[CAT]} values are in \eqn{[0, 1]} and sum to exactly
-1.0 per category (within 1e-10).
+Rostered players' \code{pvm_[CAT]} values are in \eqn{[0, 1]} and
+sum to exactly 1.0 per category (within 1e-10).
 \item \code{"negative"}: sub-replacement contributions are retained as
-negative values. Positive \code{pvm_[CAT]} values sum to 1.0;
-sub-replacement players carry strictly negative shares. The total
-sum per category is less than 1.0.
+negative values. Rostered players' positive \code{pvm_[CAT]} values
+sum to 1.0; sub-replacement players carry strictly negative shares.
+The rostered total per category is less than 1.0.
 }}
 
 \item{baseline}{Named numeric vector or \code{NULL} (default). Used only
@@ -96,10 +98,11 @@ scored categories abort with \code{rotostats_error_category_mismatch}.}
 }
 \value{
 A tibble in the shared layout described in \link{valuation_output}:
-\verb{pvm_<CAT>} per scored category, the player's share of the league pool,
+\verb{pvm_<CAT>} per scored category, the player's share of the rostered pool,
 then \code{total_pvm}, the weighted sum of those shares. With
-\code{sub_replacement = "clip"} shares lie in [0, 1] and sum to 1 per
-category; with \code{"negative"} the positive shares sum to 1. With
+\code{sub_replacement = "clip"} rostered players' shares lie in [0, 1] and
+sum to 1 per category; with \code{"negative"} their positive shares sum to 1.
+Unrostered players' shares are not part of those sums. With
 \code{include_raw = TRUE}, \verb{contrib_<CAT>} columns (contribution above
 replacement before volume weighting) precede them. Categories of the
 other side are \code{NA}.
@@ -128,7 +131,7 @@ The canonical usage pattern is:
 \subsection{Algorithm outline}{
 
 \enumerate{
-\item \strong{Above-replacement contribution.} For each rostered player
+\item \strong{Above-replacement contribution.} For each player
 \eqn{i} and scored category \eqn{c}:
 \itemize{
 \item Counting stats and AVG: \eqn{contrib = PS[i,c] - RS[c]}
@@ -141,8 +144,8 @@ contributions are floored at 0.
 \item Under \code{sub_replacement = "negative"}: sub-replacement
 contributions are retained as-is.
 }
-\item \strong{Pool denominator \eqn{Pool[c]}.} Depends on
-\code{rate_pool}:
+\item \strong{Pool denominator \eqn{Pool[c]}.} Summed over rostered
+players only (see The rostered pool). Depends on \code{rate_pool}:
 \itemize{
 \item \code{"ip_weighted"} (default): counting stats use the simple
 sum of clipped contributions; rate stats (ERA, WHIP) use IP-weighted
@@ -150,7 +153,7 @@ contributions; AVG (and OPS) use AB-weighted contributions. Volume
 weights are \eqn{PS[i,IP] / mean\_rostered\_IP} and
 \eqn{PS[i,AB] / mean\_rostered\_AB} respectively.
 \item \code{"pool_average"} (Zola extras): rate-stat extras are
-computed relative to the mean stat of above-replacement players,
+computed relative to the mean stat of above-replacement rostered players,
 using \eqn{IP \times (mean\_ERA - player\_ERA) / 9} for ERA and
 \eqn{IP \times (mean\_WHIP - player\_WHIP)} for WHIP. The pool
 denominator is the sum of positive extras. This is endogenous — the
@@ -162,14 +165,28 @@ user-supplied constant vector passed via \code{baseline}. The
 rate stat is present.
 }
 \item \strong{Proportional shares.} \eqn{pvm[i,c] = contrib\_vol[i,c] / Pool[c]}.
-Under \code{"clip"}: shares sum to 1.0 per category within 1e-10.
-Under \code{"negative"}: shares of positive contributors sum to 1.0.
+Under \code{"clip"}: rostered players' shares sum to 1.0 per category
+within 1e-10. Under \code{"negative"}: their positive shares do.
 \item \strong{Category-weighted total.}
 \eqn{total\_pvm[i] = \sum_c pvm[i,c] \times CAT\%[c]}, where
 \eqn{CAT\%[c]} comes from the \code{cat_pct} argument. Sub-role NA
 values (pitchers have NA for batter categories and vice-versa) are
 treated as 0 in this weighted sum.
 }
+}
+
+\subsection{The rostered pool}{
+
+Pool denominators, mean volumes and pool means come from rostered players
+only: those inside the league's roster spots, as marked by
+\code{\link{replacement_level}}. Unrostered players keep a row, and their
+shares are measured against the same denominators, so they come on top of the
+rostered players' total of 1.
+
+If \code{replacement} does not say who is rostered (built by hand or by an
+older version of the package), or a side has no rostered player, every player
+on the side counts toward its pools and a
+\code{rotostats_warning_unrostered_in_pool} warning is given.
 }
 
 \subsection{Attribute input contract}{
@@ -189,15 +206,14 @@ is absent, and with \code{rotostats_error_stat_units_mismatch} if
 
 \subsection{rotostats_warning_pvm_sum}{
 Fires when the sum invariant deviates from 1.0 by more than 1e-10 for
-any scored category. Under \code{sub_replacement = "clip"} the total
-column sum is checked; under \code{"negative"} only positive-valued shares
-are summed before comparing to 1.0. Typically indicates floating-point
+any scored category. The positive shares of the rostered players are
+summed. Typically indicates floating-point
 accumulation with an unusually large or unbalanced projection pool, or a
 DGP that violates the above-replacement assumption.
 }
 
 \subsection{rotostats_warning_pvm_concentration}{
-Fires when any single player's \code{pvm_[CAT]} exceeds 0.25 (a 25 percent
+Fires when any single rostered player's \code{pvm_[CAT]} exceeds 0.25 (a 25 percent
 share) in any scored category. Indicates that one player dominates the
 above-replacement pool for that category. Consider widening the player pool
 or reviewing the projection inputs.

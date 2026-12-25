@@ -30,9 +30,9 @@ two-way players one row per side. Superseded by
 \code{attr(replacement, "config")} when \code{replacement} is supplied.}
 
 \item{replacement}{Optional. A \code{replacement_level()} output object. When
-supplied, restricts the player pool to the rostered pool it defines and
-provides \code{stats} and \code{config} via attributes. When \code{NULL}, all rows in
-\code{stats} are used and a notice is emitted.}
+supplied, pool means and SDs come from the players it marks as rostered,
+and it provides \code{stats} and \code{config} via attributes. When \code{NULL}, all rows
+in \code{stats} are used and a notice is emitted. See Pool definition.}
 
 \item{pitcher_pool}{Character. One of \code{"combined"} (default), \code{"split"}, or
 \code{"none"}. Controls whether SP and RP share a z-score pool.
@@ -58,7 +58,8 @@ name that matches no player gives a
 \code{"linear"} multiplies it by the number of categories the player's pool
 contributes to, divided by the number batters contribute to; \code{"sqrt"} uses
 the square root of that ratio. Each side is counted on its own scored
-categories, leaving out any that are 0 or missing for the whole pool.
+categories, leaving out any that are 0 or missing for all its rostered
+players.
 Ignored when \code{category_weight} is supplied.}
 
 \item{...}{Reserved for future use.}
@@ -89,8 +90,8 @@ used. The \verb{zaa_<CAT>} columns are never scaled.}
 }
 \description{
 Computes per-player, per-category z-scores above the within-position average
-for rotisserie baseball projection data. The anchor is the position mean:
-a player at the position mean gets \code{total_zaa = 0}.
+for rotisserie baseball projection data. The anchor is the mean of the
+rostered players at the position: a player at that mean gets \code{total_zaa = 0}.
 
 Rate stats (ERA, WHIP, AVG, and the rest of \code{\link[=rate_stat_formulas]{rate_stat_formulas()}}) receive a
 two-step volume-weighted treatment: a raw z-score is computed from the
@@ -114,9 +115,10 @@ reported by \code{rotostats_warning_zero_playing_time} instead. Use 0, not \code
 for a counting stat the player is projected not to earn, such as a starter's
 saves.
 
-When every player in a pool has the same value, or only one has a value,
-those players get 0. When nobody in a pool has a value, the category is \code{NA}
-for the whole pool.
+When every rostered player in a pool has the same value, or only one has a
+value, there is no spread to measure against and everyone with a value gets 0,
+unrostered players included. When no rostered player in a pool has a value,
+the category is \code{NA} for the whole pool.
 }
 
 \section{Sign convention}{
@@ -130,10 +132,22 @@ direction; consumers must respect this convention.
 
 \section{Pool definition}{
 
-When \code{replacement} is supplied, only players in
-\code{attr(replacement, "position_assignments")} are scored; fringe players below
-the replacement boundary are excluded. When \code{replacement = NULL}, all rows in
-\code{stats} are used and within-position SD may be inflated by marginal players.
+When \code{replacement} is supplied, means, SDs and category counts come from the
+rostered players only: those inside the league's roster spots, as marked by
+\code{\link[=replacement_level]{replacement_level()}}. Every player with an assigned position gets a row,
+and unrostered players are scored against that same rostered pool.
+
+All players of a pool count toward it in three cases:
+\itemize{
+\item \code{replacement = NULL}: nobody is marked as rostered, so all rows in \code{stats}
+are used and within-position SD may be inflated by marginal players.
+\item \code{replacement} does not say who is rostered, because it was built by hand or
+by an older version of the package.
+\item Fewer than two players of the pool are rostered, which is too few for an
+SD. Other pools are not affected.
+}
+
+The last two give a \code{rotostats_warning_unrostered_in_pool} warning.
 }
 
 \examples{
