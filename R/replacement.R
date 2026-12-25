@@ -67,7 +67,11 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param pos_weight Numeric in `[0, 1]` or `NULL`.  Required when
 #'   `positional_adjustment_method = "posblend"`.
 #' @param boundary_rate_method Character scalar.  `"raw_ip"` (default) —
-#'   IP-weighted rate-stat contributions independent of league depth; or
+#'   rate stats are ranked by volume-weighted contribution, such as
+#'   `(replacement ERA - ERA) * IP` or `(AVG - replacement AVG) * AB`, so a
+#'   great rate over a few innings counts for little.  The first pass measures
+#'   against the pool's average rate; later passes measure against the first
+#'   pass's replacement rate at the player's position.  Or
 #'   `"sgp_pool"` — pool-marginal method (requires `sgp_denominators`
 #'   calibrated with `rate_conversion = "blended_pool"`).
 #' @param cliff_method Character scalar.  `"mad"` (default), `"fisher_jenks"`,
@@ -539,7 +543,11 @@ replacement_level <- function(
 
   # Assignments are aligned with the rows of `projections` from here on, so the
   # two rows of a two-way player keep separate positions.
-  current_assignments <- if (is.null(position_assignments)) {
+  # "primary" ignores the caller's assignments from pass 1 on, because the rate
+  # baseline is taken from pass 1.
+  current_assignments <- if (
+    is.null(position_assignments) || multi_pos == "primary"
+  ) {
     seed_assignments
   } else {
     stats::setNames(
@@ -561,6 +569,7 @@ replacement_level <- function(
   old_repl_stats_vec <- NULL
   delta <- NA_real_
   sgp_result <- NULL
+  rate_baseline <- NULL # pass-1 replacement lines, set at the end of pass 1
 
   repeat {
     # -----------------------------------------------------------------------
@@ -581,13 +590,24 @@ replacement_level <- function(
       order_col_h <- if ("AB" %in% names(projections)) "AB" else cats_upper[1]
       order_col_p <- "IP"
 
+      # Rate stats are ranked against the replacement line at each row's
+      # position. Pass 1 has none and uses the pool mean instead.
+      repl_rates <- if (!is.null(rate_baseline)) {
+        rate_baseline[
+          match(current_assignments, rate_baseline$position), ,
+          drop = FALSE
+        ]
+      }
+
       z_batters <- compute_pool_zscores(
         projections[batter_rows, , drop = FALSE],
         pool_size_b,
         batting_cats_upper,
         K,
         order_col_h,
-        inverse_cats = inverse_cats
+        inverse_cats = inverse_cats,
+        rate_vols = batter_rate_vols,
+        repl_rates = repl_rates[batter_rows, , drop = FALSE]
       )
       z_pitchers <- compute_pool_zscores(
         projections[pitcher_rows_idx, , drop = FALSE],
@@ -595,7 +615,9 @@ replacement_level <- function(
         pitcher_cats_upper,
         K,
         order_col_p,
-        inverse_cats = inverse_cats
+        inverse_cats = inverse_cats,
+        rate_vols = pitcher_rate_vols,
+        repl_rates = repl_rates[pitcher_rows_idx, , drop = FALSE]
       )
 
       # Assign composite scores back (length = all players)
@@ -876,6 +898,15 @@ replacement_level <- function(
     col_order <- intersect(col_order, names(repl_stats_df))
     repl_stats_df <- repl_stats_df[, col_order, drop = FALSE]
     rownames(repl_stats_df) <- NULL
+
+    # Later passes rank rate stats against the pass-1 lines, not the latest
+    # ones: a band is a handful of players, so its ERA moves a lot when one
+    # player crosses the boundary, and feeding that back into the ranking makes
+    # the loop oscillate. Fixed lines leave the assignments as the only state,
+    # which is also what the cycle detection below assumes.
+    if (is.null(rate_baseline)) {
+      rate_baseline <- repl_stats_df
+    }
 
     # Assemble cliff_metric data frame
     cliff_metric_df <- do.call(
