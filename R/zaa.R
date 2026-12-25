@@ -182,7 +182,10 @@
 #' two-step volume-weighted treatment: a raw z-score is computed from the
 #' unweighted mean and SD, then multiplied by the player's volume statistic
 #' (IP for ERA/WHIP-family; AB for AVG) and re-standardized using the
-#' population SD of those volume-weighted values within the pool.
+#' population SD of those volume-weighted values within the pool. A rate stat
+#' outside [rate_stat_denominators()] is treated this way only when `replacement`
+#' was built with `rate_denominators` for it; otherwise it counts as a counting
+#' stat.
 #'
 #' Counting stats (HR, R, RBI, SB, K, W, SV, HLD, QS, SVHD, etc.) use the
 #' unweighted population mean and SD directly.
@@ -492,9 +495,14 @@ zaa <- function(
   }
 
   # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
+  rate_denominators <- attr(replacement, "rate_denominators")
   rate_vols <- list(
-    batter  = .rate_volume_cols(toupper(batting_categories), "batter"),
-    pitcher = .rate_volume_cols(toupper(pitcher_categories), "pitcher")
+    batter  = .rate_volume_cols(
+      toupper(batting_categories), "batter", rate_denominators
+    ),
+    pitcher = .rate_volume_cols(
+      toupper(pitcher_categories), "pitcher", rate_denominators
+    )
   )
   missing_vols <- setdiff(
     unlist(rate_vols, use.names = FALSE),

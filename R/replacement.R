@@ -108,7 +108,9 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   `1.5`).  Overrides `replacement_params$cliff_threshold` when given.
 #' @param rate_denominators Named character vector or `NULL`.  Extends or
 #'   overrides the built-in rate-stat denominator lookup (see
-#'   [rate_stat_denominators()]).
+#'   [rate_stat_denominators()]), e.g. `c(MyStat = "PA")`.  Letter case does not
+#'   matter.  Stored on the result, so [zaa()], [zar()] and [pvm()] weight the
+#'   stat by the same volume column.  [sgp()] and [par()] do not use it.
 #' @param league_history A `league_history` object from `league_history()`
 #'   or `NULL`.  Passed to [sgp()] when `sort_by = "sgp"`.  With
 #'   `verbose = TRUE`, also used to warn when the projections' team IP or AB is
@@ -249,7 +251,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`
 #'   (one per projection row), `rostered` (logical, one per row: inside the
 #'   league's roster spots, combo slots included), `converged`, `iterations`,
-#'   `delta`, `cycle_detected`.
+#'   `delta`, `cycle_detected`, and `rate_denominators` (uppercase) when that
+#'   argument was given.
 #'
 #'   `converged` is `TRUE` only when neither the assignments nor the replacement
 #'   lines change any more.  When the assignments repeat in a cycle instead,
@@ -446,7 +449,9 @@ replacement_level <- function(
   names(projections) <- toupper(names(projections))
 
   if (!is.null(rate_denominators)) {
-    names(rate_denominators) <- toupper(names(rate_denominators))
+    rate_denominators <- stats::setNames(
+      toupper(rate_denominators), toupper(names(rate_denominators))
+    )
   }
 
   if ("POS_ELIGIBILITY" %in% names(projections)) {
@@ -1314,6 +1319,8 @@ replacement_level <- function(
   attr(result, "cycle_detected") <- cycle_detected
   attr(result, "iterations") <- pass
   attr(result, "delta") <- delta
+  # Read by zaa(), zar() and pvm(). NULL sets no attribute.
+  attr(result, "rate_denominators") <- rate_denominators
 
   assert_replacement_output_contract(result)
 

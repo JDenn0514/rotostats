@@ -57,7 +57,8 @@ denominator is computed for rate stats (ERA, WHIP, AVG, OPS).
 by the player's volume over the rostered mean, e.g.
 \eqn{PS[i,IP] / mean\_rostered\_IP} (ERA, WHIP),
 \eqn{PS[i,AB] / mean\_rostered\_AB} (AVG), or PA (OBP, OPS); see
-\code{\link[=rate_stat_denominators]{rate_stat_denominators()}}. Applied before summing into
+\code{\link[=rate_stat_denominators]{rate_stat_denominators()}}, or the \code{rate_denominators} given to
+\code{\link[=replacement_level]{replacement_level()}}. Applied before summing into
 the pool. Stays in raw stat space — no SGP infrastructure required.
 \item \code{"pool_average"}: Zola extras method. For each rate stat,
 an extras value is computed relative to the mean stat of

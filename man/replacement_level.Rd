@@ -128,7 +128,9 @@ normalized, not the projections, so the result can't be used with \code{\link[=z
 
 \item{rate_denominators}{Named character vector or \code{NULL}.  Extends or
 overrides the built-in rate-stat denominator lookup (see
-\code{\link[=rate_stat_denominators]{rate_stat_denominators()}}).}
+\code{\link[=rate_stat_denominators]{rate_stat_denominators()}}), e.g. \code{c(MyStat = "PA")}.  Letter case does not
+matter.  Stored on the result, so \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}} and \code{\link[=pvm]{pvm()}} weight the
+stat by the same volume column.  \code{\link[=sgp]{sgp()}} and \code{\link[=par]{par()}} do not use it.}
 
 \item{league_history}{A \code{league_history} object from \code{league_history()}
 or \code{NULL}.  Passed to \code{\link[=sgp]{sgp()}} when \code{sort_by = "sgp"}.  With
@@ -203,7 +205,8 @@ iteration count, stat_units, \code{multi_pos}.}
 Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments}
 (one per projection row), \code{rostered} (logical, one per row: inside the
 league's roster spots, combo slots included), \code{converged}, \code{iterations},
-\code{delta}, \code{cycle_detected}.
+\code{delta}, \code{cycle_detected}, and \code{rate_denominators} (uppercase) when that
+argument was given.
 
 \code{converged} is \code{TRUE} only when neither the assignments nor the replacement
 lines change any more.  When the assignments repeat in a cycle instead,
