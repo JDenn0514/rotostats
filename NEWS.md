@@ -1,6 +1,254 @@
-# rotostats (development version)
+# rotostats 0.0.0.9000 (development version)
+
+## Changes to your values
+
+The fixes in this section change numbers you may already have used. Each entry
+says who is affected.
+
+**Rebuild saved `replacement_level()` objects** before using them with this
+version. Objects from earlier versions lack information that `zaa()`, `zar()`,
+`pvm()`, and `par()` now read, and their replacement lines predate the fixes
+below. Rebuild `sgp_denominators()` objects too if an entry below applies to
+them.
+
+### Default settings
+
+* `replacement_level()` ranks rate stats by volume-weighted contribution, such
+  as `(replacement ERA - ERA) * IP`, instead of by the rate alone. Players with
+  little playing time and an extreme rate are no longer rostered. *Affects:*
+  replacement lines and prices in every league that scores a rate stat (#55).
+
+* `replacement_level(multi_pos = "highest_par")`, the default, compares
+  positions in z-score units, with rate stats weighted by volume, instead of
+  adding up raw stats. It no longer moves so many players away from a position
+  that the position can't be filled. A batter whose first listed position has no
+  slot in the league starts at the first listed position that has one.
+  `two_way_players` is judged on the same scale. *Affects:* leagues with
+  multi-position players. Few players move, but the replacement lines of the
+  positions involved change, and with them the price of everyone there (#56).
+
+* `zaa()`, `zar()`, and `pvm()` build their pools from rostered players only, as
+  documented. Means, SDs, category counts, and share denominators used to include
+  every projected player. Unrostered players keep a row and are measured against
+  the rostered pool, so a `pvm_<CAT>` column sums to 1 over rostered players, not
+  over all rows. *Affects:* every use of `zaa()` with a replacement object,
+  `zar()`, and `pvm()`, and the dollar values built on them. League totals are
+  unchanged (#54).
+
+* `sgp()` builds each rate-stat pool from the category's own side, and leaves
+  players with a missing rate out of it. `par()` leaves replacement lines out of
+  the pools. *Affects:* `sgp_SO/BB`, which was measured against a pool with
+  batters in it; `sgp_OPS` in leagues that also score OBP or SLG; projections
+  with missing rates; and rate stats in `par()`, which shift slightly in every
+  league (#49, #51).
+
+### Leagues with particular categories or roster settings
+
+* `sgp()`, `par()`, `zaa()`, `zar()`, and `replacement_level()` honor
+  `league_config(inverse_categories = )`, for counting stats as well as rate
+  stats. A declared set replaces the default list, so include ERA, WHIP, and any
+  other lower-is-better category you score. *Affects:* leagues that declare
+  `inverse_categories`. Categories such as L were scored backwards (#47).
+
+* `sgp()` converts wOBA and BABIP as rate stats. They were divided like counting
+  stats. *Affects:* `sgp()` and `par()` in leagues that score either (#50).
+
+* `league_config(league_type = "NL")` keeps its DH slot; it used to be dropped
+  with a warning. *Affects:* NL leagues configured with a DH, which now roster
+  and price more hitters (#64).
+
+* `league_config()` rounds near-whole numbers instead of truncating them.
+  *Affects:* settings that come from a calculation. A budget of `0.57 * 100` is
+  57, not 56 (#64).
+
+* `pvm()` splits a single `pitcher_slots` number into SP and RP slots as
+  `replacement_level()` does: 60/40, or
+  `replacement_params$sp_rp_split_default`. It used 50/50. *Affects:* `pvm()` in
+  leagues that give one number instead of `c(SP = , RP = )` (#95).
+
+### Projections
+
+* Every valuation function decides in the same way whether a row is a batter or a
+  pitcher: from `player_type`, in any letter case, then from eligibility.
+  *Affects:* `sgp()` with projections that have `player_type` but no eligibility,
+  where batters no longer earn pitching categories or the reverse; and rows such
+  as `"DH|SP"`, which could land on the wrong side (#48).
+
+* Eligibility may be separated by commas or slashes as well as pipes. *Affects:*
+  projections that use them. Those players were valued at 0, and now that they
+  join the player pools, other players' values shift too (#48).
+
+* A missing stat no longer spoils a whole category or position. Use 0, not `NA`,
+  for a counting stat a player is projected not to earn. *Affects:* projections
+  with `NA`s in scored stats or playing time:
+
+  * `zaa()` and `zar()` scored a category as 0 for the whole pool when one player
+    lacked the stat. That player now gets `NA`, and everyone else is scored
+    against the players who have it (#52).
+  * `replacement_level()` averages each stat over the players who have it, and
+    weights rates by those players' playing time only (#57).
+  * `pvm()` leaves a position without a replacement value out of the baseline
+    instead of counting it as 0 (#95).
+
+* `get_projections()` takes pitchers' `so` from projected strikeouts (`k`) when
+  the source has them, instead of rebuilding it from K/9. *Affects:* sources that
+  supply `K` but not `SO` (#66).
+
+### SGP denominators and baselines
+
+* `sgp()` takes rate-stat baselines from the most recent year that
+  `sgp_denominators()` did not exclude, instead of always the latest year.
+  *Affects:* rate-stat SGP and PAR when the latest season in the history is an
+  excluded one, such as 2020 (#50).
+
+* `sgp_denominators(weights = "linear")` uses each year's rank in the calibration
+  window. Gaps between years could give zero or negative weights. *Affects:*
+  linear weights when the window has a gap, including the default exclusion of
+  2020 (#62).
+
+* `sgp_denominators()` drops years in which all teams tie, or fewer than two teams
+  have data, with a warning, under every method. *Affects:* the `"gap"`,
+  `"trimmed_gap"`, and `"sd"` methods, where a tied year counted as 0 (#62).
+
+* `cal_spec()` names are case-insensitive. *Affects:* overrides written in
+  lowercase, such as `cal_spec(sb = ...)`, which were ignored (#63).
+
+### Optional arguments
+
+* `zar()`: `category_weight` and `weight_method` scale `total_zar`; they were
+  ignored. `zaa()` and `zar()`: `category_weight` names match positions under
+  every pool setting, so `c(SP = 0.8, RP = 0.8)` works with the default combined
+  pool. `weight_method` counts only the categories the player's own side scores,
+  and is ignored for everyone when `category_weight` is supplied. *Affects:* calls
+  that use either argument (#53).
+
+* The `rate_denominators` given to `replacement_level()` are stored on the result
+  and used by `zaa()`, `zar()`, `pvm()`, `par()`, and SGP ranking. Custom rate
+  stats were scored as counting stats, and overrides of built-in stats were
+  ignored. For `par()` and `sort_by = "sgp"`, `league_history` needs a column for
+  the stat and one for its volume. *Affects:* calls that use `rate_denominators`
+  (#68, #95).
+
+* `replacement_level(replacement_params = )` applies `cliff_threshold`,
+  `sp_ip_threshold`, `convergence_eps`, and `convergence_max_iter`, which had no
+  effect. The matching argument wins when it is given. *Affects:* calls that set
+  these entries (#60).
+
+* `replacement_level()` cliff detection keeps the players above the gap and drops
+  those below it; it counted from the wrong end. `cliff_method = "mad"` applies
+  the 1.4826 factor once, so the same `cliff_threshold` finds smaller gaps, and
+  `"gap_ratio"` compares gaps with the range of the whole band. Missing values are
+  ignored, equal values are not a cliff, and `cliff_magnitude` is the size of the
+  gap for every method. *Affects:* calls with `band_width` of 4 or more, or a
+  lower `cliff_min_n`. Detection never runs with the default settings (#58).
+
+* `replacement_level(normalize_to_season = TRUE)` scales IP, AB, and the other
+  volume columns along with the counting stats, and scales batters to 600 PA when
+  `projections` has `PA`. `two_way_players` no longer depends on this argument.
+  *Affects:* calls that use it (#57).
+
+* `par(include_raw = TRUE)` reports raw SGP only for the side a player is valued
+  on. *Affects:* `sgp_<CAT>` and `total_sgp` of single `"two_way"` rows, which
+  included the other side. `par_<CAT>` values are unchanged (#51).
+
+### Replacement levels from prices
+
+* `replacement_from_prices()` weights rate stats by playing time, as
+  `replacement_level()` does, so a few terrible innings no longer count as much as
+  a full season. Without the volume column (`IP`, `AB`, `PA`) rates are still
+  simple means, with a warning (#95).
+
+* `replacement_from_prices()` trims batters and pitchers separately, on
+  standardized stats with lower-is-better stats turned around.
+  `trim_method = "kde"` cuts at the first clear trough above the median, not at
+  the lowest dip. Only players at a position with a slot count toward trimming
+  and `calibration_min_n` (#61).
+
+### Diagnostics
+
+These do not change values or prices.
+
+* Positional adjustments: positive means a scarce position in every method, so
+  `"posblend"` changes sign, and lower-is-better categories are flipped in all of
+  them. Categories are standardized before averaging, so adjustments are smaller
+  and large-valued stats no longer dominate. `"dollar"` no longer depends on the
+  number of teams, and `"sgp"` counts rate stats by their effect on a team. A
+  single `pitcher_slots` number is split 60/40 throughout (#59).
+
+* `pool_diagnostics$position_sd_ratio` uses only starters for SP and only
+  relievers for RP (#57).
+
+### Tout Wars data
+
+* `tout_wars_auctions`: two 2015 AL prices are corrected to match the roster
+  files. Justin Smoak is 5 (was 6) and Koji Uehara is 15 (was 13). 2015 AL player
+  names no longer end with the auction price: `"Jose Abreu 36"` is now
+  `"Jose Abreu"` (#82).
+
+* `tout_wars_auctions$team_owner` and `tout_wars_team_season$team_id` use one
+  spelling per owner. See Breaking changes (#67).
 
 ## Breaking changes
+
+* `tout_wars_auctions$team_owner` and `tout_wars_team_season$team_id` are now the
+  owner's last name, with partnerships written as `COLTON/WOLF`. Values that were
+  full names, such as `"MIKE PODHORZER"`, are now `"PODHORZER"`. The two datasets
+  can be joined on owner, except for six teams that the auction and standings
+  sources credit to different people. Rows are in a different order within each
+  league-year (#67).
+
+* `get_projections("custom")` returns the same lowercase column names as FanGraphs
+  projections, such as `player_name` for `name` and `hr` for `HR`. It accepts
+  `player_id` and `player_name` as well as `playerid` and `name`, adds the
+  strikeout and `svhd` columns FanGraphs output has, and honors `player_type`
+  (#66).
+
+* `league_config()` aborts on non-finite numbers, duplicate categories or slots, a
+  category on both sides, unknown slot names (`UT` is not a slot; use `UTIL`), and
+  a side that scores categories but has no slots. `UTIL`, `MI`, and `CI` do not
+  count as slots for this. `keeper = list(is_keeper = FALSE)` means no keepers
+  (#64).
+
+* `league_history()` reads factor and text years by label. It aborts on missing,
+  fractional, or unreadable years, repeated team-years, column names that differ
+  only in case, stats or prices that are not numeric, and unknown `player_type`
+  values (#65).
+
+* `replacement_level()` no longer accepts options that have no effect.
+  `boundary_method = "playing_time"`, `seed_method = "historical_priors"`,
+  `boundary_rate_method = "sgp_pool"`, `multi_pos = "all"`,
+  `catcher_adjustment_method = "partial_offset"`, `trim_method`, and
+  `replacement_params$calibration_min_n` abort with
+  `rotostats_error_not_implemented`. `calibration_min_n` is no longer in
+  `default_replacement_params`. Unknown `replacement_params` entries abort, and
+  `sp_rp_split_default` must give SP and RP shares that add up to 1 (#60).
+
+* `replacement_level()` no longer reports a cycle as convergence. When position
+  assignments repeat without settling it returns `converged = FALSE` and
+  `attr(x, "cycle_detected") = TRUE`, with a warning. Replacement lines and
+  position assignments always come from the same pass (#56).
+
+* `replacement_level(positional_adjustment_method = "sgp")` aborts when
+  `sgp_denominators` is missing or lacks a scored category. It returned zeros
+  (#59).
+
+* `sgp()` aborts when a scored rate stat has no formula, such as ISO or a bare
+  `K%`, instead of dividing it like a counting stat. It also aborts when a rate
+  stat is scored on the side its formula does not cover, when both sides of a
+  stat such as K% are scored but the history has only one shared column, and when
+  every season in the history is excluded (#50).
+
+* `sgp_denominators()` aborts instead of returning a denominator of zero or `Inf`,
+  or one that is negative, and when a custom weight function returns anything but
+  one finite, non-negative number per year (#62).
+
+* `cal_spec()` aborts on missing or repeated names, and `sgp_denominators()` on
+  names that are not scored categories. They were ignored (#63).
+
+* `par()` aborts when `replacement` was built with `normalize_to_season = TRUE`,
+  as `zaa()`, `zar()`, and `pvm()` do (#51).
+
+* `pvm()`: `cat_pct` rejects negative, missing, and repeated weights (#54).
 
 * `league_config(league_type = "AL")` and `league_type = "NL"` now actually
   filter the player pool inside `replacement_level()`. Previously the setting
@@ -91,6 +339,33 @@
 
 ## New features
 
+* `sgp()` gains `rate_denominators`, which names the playing-time column behind a
+  custom or built-in rate stat, as in `replacement_level()` (#95).
+
+* `dollar_values()` can price leagues that score only batting or only pitching.
+  The other side's rostered players cost $1 each (#64).
+
+* `replacement_from_prices()` accepts `SP`, `RP`, and `P` slots and whole-number
+  doubles such as `c(OF = 3)`. Rows without a price are dropped with a message,
+  and categories of the other side are `NA` (#61).
+
+* `replacement_level()` drops players with no league, with a warning, instead of
+  failing. This makes `get_projections(mlb_only = FALSE)` output usable (#57).
+
+* `replacement_level()` records `multi_pos` and `sp_rp_split_default` in `params`
+  (#60, #95).
+
+* `par()` accepts a partial `baseline`, as a named vector or list (#51).
+
+* `sgp_denominators()` with one usable season resamples teams within that season
+  for `n_bootstrap`, with a warning, instead of returning `NA` intervals (#62).
+
+* New warnings say when players are missing a scored stat
+  (`rotostats_warning_missing_stat`), when a pool has to use unrostered players
+  (`rotostats_warning_unrostered_in_pool`), and when a `category_weight` name
+  matches no player (`rotostats_warning_unmatched_category_weight`)
+  (#52, #53, #54, #57, #61).
+
 * `replacement_level()` marks the players who fill the league's roster spots,
   combo slots (`UTIL`, `MI`, `CI`) included. `zar()`, `par()`, and `pvm()`
   return the flag as `rostered`, identical across methods.
@@ -108,6 +383,37 @@
   player are kept separately.
 
 ## Bug fixes
+
+* `par()`'s replacement band check covers pitchers as well as batters, and skips
+  positions with too few players to reach the roster boundary (#51).
+
+* `par()`: a player whose line equals the replacement line has a PAR of 0 even
+  when the projections do not record sides (#51).
+
+* `sgp()` no longer warns that SVHD will be `NA` when it can be derived from SV and
+  holds. Column names in a custom `rate_stat_formulas` registry can be in any
+  letter case. History columns such as `K%_BATTER` and `K%_PITCHER` are read when
+  present (#50).
+
+* `sgp_denominators()` gives the 2023 rule-change warning only for SB, and no
+  longer infers `PA` and `TBF` history columns as scoring categories. Printed
+  denominators keep at least 3 significant digits (#63).
+
+* `replacement_level()` no longer fails for pitchers listed as `"P"` when there is
+  no `IP` column; they are treated as relievers (#48). A side without scored
+  categories no longer gets `NaN` ranking scores (#55).
+
+* `replacement_from_prices(trim_method = "kde")` no longer fails when the
+  overperformers are far above everyone else (#95).
+
+* `get_projections()` gives the usual unsupported-year error for infinite or very
+  large `year` values (#66).
+
+* `print()` works for every `league_history()` object, whatever type the price
+  years had (#65).
+
+* The help for `sgp_denominators(roto_pts_col = )` no longer describes a standings
+  check that was never performed (#63).
 
 * `pvm()`: stats of the other side, such as home runs allowed by pitchers or
   strikeouts by batters, no longer count toward a category's pool. With
@@ -180,7 +486,7 @@
   retain minor-league and free-agent rows.
 
 * `get_projections()` pitcher rows gain a derived `so` column. When
-  FanGraphs supplies `SO`, it is passed through (lowercased); otherwise
+  FanGraphs supplies `SO` or `K`, it is used; otherwise
   the column is derived as `so = k/9 * ip / 9` so that strikeouts can
   be scored as a counting category without downstream arithmetic.
 
@@ -196,40 +502,30 @@
   scale, numerator function, `direction` (`"inverse"` for lower-is-better
   stats like ERA/WHIP/FIP, `"standard"` for higher-is-better stats like
   AVG/K/9), and `pool_type` (`"pitcher"` or `"batter"`). This generalizes
-  rate-stat support beyond the hardcoded ERA / WHIP / AVG trio: FIP, xFIP,
-  SIERA, xERA, K/9, BB/9, and HR/9 are now supported out of the box, and
-  users can add custom linear rate stats (e.g. `OBP` backed by `PA`) by
+  rate-stat support beyond the hardcoded ERA / WHIP / AVG trio: see
+  `rate_stat_formulas()` for the stats supported out of the box. Users can add
+  custom linear rate stats by
   passing a fully-replaced registry. Override semantics are symmetric with
   `sgp_denominators()`'s `inverse_categories` argument: a user-supplied list
   defines the entire effective set, not an augmentation of the default.
   Malformed overrides abort with `rotostats_error_invalid_rate_stat_formula`;
-  a scored rate-stat category that is not in the effective registry aborts
+  a scored rate stat that is not in the effective registry aborts
   with `rotostats_error_unknown_rate_stat_formula`; a missing playing-time
   column in `projections` aborts with
   `rotostats_error_missing_rate_denominator_column`.
 
-* Slash-containing rate-stat categories (`K/9`, `BB/9`, `HR/9`) are written
-  to the `sgp()` output as lowercase-with-`_per_` columns (`sgp_k_per_9`,
-  `sgp_bb_per_9`, `sgp_hr_per_9`) to keep results round-trippable through
-  `data.frame()`. Non-slash category names (ERA, WHIP, AVG, FIP, SIERA, …)
-  continue to use the legacy case-preserving `sgp_<CAT>` form.
-
-* `sgp_denominators()` gains an `inverse_categories` argument (default
-  `c("ERA", "WHIP")`) to declare which scoring categories use a
+* `sgp_denominators()` gains an `inverse_categories` argument to declare which scoring categories use a
   direction-flipped rank before OLS fitting. Leagues scoring OAVG, BB9, or
   other lower-is-better categories can now pass these names directly instead
-  of modifying package source. When omitted, the default set is silently
-  intersected with the league's actual scored categories, so batting-only
-  leagues and partial-rate-stat leagues work without modification. When
-  supplied explicitly, every element must appear in the effective scored-category
-  set (otherwise aborts with `rotostats_error_invalid_inverse_categories`).
-  Existing callers are unaffected.
+  of modifying package source. When supplied explicitly, every element must
+  appear in the effective scored-category set (otherwise aborts with
+  `rotostats_error_invalid_inverse_categories`).
 
 * `inverse_categories` infrastructure: new `inverse_categories()` accessor
   (package-level lower-is-better category list); `league_config()` gains an
   optional `inverse_categories` field (validated, uppercased, stored;
-  `NULL` = inherit from package default); `sgp_denominators()` default changes
-  from `c("ERA", "WHIP")` to `NULL` with three-layer resolution (user arg >
+  `NULL` = inherit from package default); `sgp_denominators()` defaults
+  to `NULL` with three-layer resolution (user arg >
   `config$inverse_categories` > `intersect(scoring_categories,
   inverse_categories())`); legacy ERA/WHIP behavior preserved unchanged when
   those categories are scored.
@@ -249,9 +545,9 @@
   volume-weighted in raw stat space), `"pool_average"` (Zola extras with
   endogenous pool-mean baseline), and `"fixed_baseline"` (user-supplied
   constants via the `baseline` argument). Supports two sub-replacement modes via
-  `sub_replacement`: `"clip"` (default, floor at 0; per-category sums equal 1.0)
-  and `"negative"` (retain below-replacement players; positive shares sum to
-  1.0). Category weights for `total_pvm` are controlled by `cat_pct`: `"auto"`
+  `sub_replacement`: `"clip"` (default, floor at 0; rostered players' shares sum
+  to 1.0 per category) and `"negative"` (retain below-replacement players; their
+  positive shares sum to 1.0). Category weights for `total_pvm` are controlled by `cat_pct`: `"auto"`
   (split by `config$budget_split`), `"equal"`, or a user-supplied named vector.
   Emits `rotostats_warning_pvm_concentration` when any player exceeds a 0.25
   share in any category; emits `rotostats_warning_pvm_sum` when the sum
@@ -316,10 +612,9 @@
   rate-stat formula descriptors consumed by `sgp()`. Each entry documents
   the denominator column, recomposition scale, numerator function,
   direction (inverse vs standard), and pool type (pitcher vs batter) for a
-  single linear rate stat. Built-ins cover `ERA`, `WHIP`, `AVG`, `FIP`,
-  `XFIP`, `SIERA`, `XERA`, `K/9`, `BB/9`, and `HR/9`. Pass a list of the
+  single rate stat. Pass a list of the
   same shape to `sgp()` via the `rate_stat_formulas` argument to fully
-  replace the default registry (e.g., to add a custom `OBP` backed by `PA`).
+  replace the default registry.
 
 * `sgp()` — Converts projected per-player statistics into SGP units using
   pre-calibrated denominators from `sgp_denominators()`. Implements the
@@ -347,27 +642,11 @@
 * `expected_range_normal()` — Computes E[range] of *n* i.i.d. standard
   normals via numerical integration; used internally by `method = "sd"`.
 
-## New arguments
-
-* `sgp_denominators()` gains an `inverse_categories` argument (default
-  `c("ERA", "WHIP")`) to declare which scoring categories use a
-  direction-flipped rank before OLS fitting. Leagues scoring OAVG, BB9, or
-  other lower-is-better categories can now pass these names directly instead
-  of modifying package source. When omitted, the default set is silently
-  intersected with the league's actual scored categories, so batting-only
-  leagues and partial-rate-stat leagues work without modification. When
-  supplied explicitly, every element must appear in the effective scored-category
-  set (otherwise aborts with `rotostats_error_invalid_inverse_categories`).
-  Existing callers are unaffected.
-
 ## Improvements
 
-* `replacement_level()`: The multi-position convergence loop now detects
-  higher-order assignment cycles (periods 3–5) using a rolling state-hash
-  buffer of depth `replacement_params$cycle_history_window` (default 5).
-  Previously only 2-cycles were detected. This eliminates the
-  `rotostats_warning_convergence_not_reached` false-alarm that occurred in
-  ~3% of highly multi-eligible pools.
+* `replacement_level()`: The multi-position convergence loop recognizes
+  assignment cycles of up to `replacement_params$cycle_history_window` passes
+  (default 5) instead of only 2-cycles. Longer cycles run until `max_iter`.
 
 * `replacement_level()` and `replacement_from_prices()` now emit
   `rotostats_warning_name_match_failure` (when `verbose = TRUE`) to
