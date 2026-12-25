@@ -45,29 +45,29 @@ COLLETTE,P,pitcher,Shane Greene 5,5,FALSE
 COLLETTE,SS,batter,Francisco Lindor 3,3,FALSE
 COLLETTE,SW,batter,Brandon Moss 17,17,FALSE
 COLLETTE,UT,batter,Michael Saunders 10,10,FALSE
-COLTON WOLF,1B,batter,Kendrys Morales 10,10,FALSE
-COLTON WOLF,2B,batter,David Freese 10,10,FALSE
-COLTON WOLF,3B,batter,Robinson Cano 30,30,FALSE
-COLTON WOLF,C,batter,Kurt Suzuki 2,2,FALSE
-COLTON WOLF,C,batter,Hank Conger 1,1,FALSE
-COLTON WOLF,CI,batter,Alcides Escobar 17,17,FALSE
-COLTON WOLF,MI,batter,Mike Moustakas 10,10,FALSE
-COLTON WOLF,OF,batter,Mike Trout 46,46,FALSE
-COLTON WOLF,OF,batter,Alex Rios 20,20,FALSE
-COLTON WOLF,OF,batter,Colby Rasmus 7,7,FALSE
-COLTON WOLF,OF,batter,C.J. Cron 4,4,FALSE
-COLTON WOLF,P,pitcher,Jeff Samardzija 22,22,FALSE
-COLTON WOLF,P,pitcher,Huston Street 17,17,FALSE
-COLTON WOLF,P,pitcher,Kevin Gausman 10,10,FALSE
-COLTON WOLF,P,pitcher,Justin Verlander 10,10,FALSE
-COLTON WOLF,P,pitcher,Rick Porcello 9,9,FALSE
-COLTON WOLF,P,pitcher,Kyle Gibson 2,2,FALSE
-COLTON WOLF,P,pitcher,Jesse Chavez 1,1,FALSE
-COLTON WOLF,P,pitcher,Casey Fien 1,1,FALSE
-COLTON WOLF,P,pitcher,Edward Mujica 1,1,FALSE
-COLTON WOLF,SS,batter,Christian Colon 1,1,FALSE
-COLTON WOLF,SW,batter,Carlos Santana 27,27,FALSE
-COLTON WOLF,UT,batter,Craig Gentry 2,2,FALSE
+COLTON/WOLF,1B,batter,Kendrys Morales 10,10,FALSE
+COLTON/WOLF,2B,batter,David Freese 10,10,FALSE
+COLTON/WOLF,3B,batter,Robinson Cano 30,30,FALSE
+COLTON/WOLF,C,batter,Kurt Suzuki 2,2,FALSE
+COLTON/WOLF,C,batter,Hank Conger 1,1,FALSE
+COLTON/WOLF,CI,batter,Alcides Escobar 17,17,FALSE
+COLTON/WOLF,MI,batter,Mike Moustakas 10,10,FALSE
+COLTON/WOLF,OF,batter,Mike Trout 46,46,FALSE
+COLTON/WOLF,OF,batter,Alex Rios 20,20,FALSE
+COLTON/WOLF,OF,batter,Colby Rasmus 7,7,FALSE
+COLTON/WOLF,OF,batter,C.J. Cron 4,4,FALSE
+COLTON/WOLF,P,pitcher,Jeff Samardzija 22,22,FALSE
+COLTON/WOLF,P,pitcher,Huston Street 17,17,FALSE
+COLTON/WOLF,P,pitcher,Kevin Gausman 10,10,FALSE
+COLTON/WOLF,P,pitcher,Justin Verlander 10,10,FALSE
+COLTON/WOLF,P,pitcher,Rick Porcello 9,9,FALSE
+COLTON/WOLF,P,pitcher,Kyle Gibson 2,2,FALSE
+COLTON/WOLF,P,pitcher,Jesse Chavez 1,1,FALSE
+COLTON/WOLF,P,pitcher,Casey Fien 1,1,FALSE
+COLTON/WOLF,P,pitcher,Edward Mujica 1,1,FALSE
+COLTON/WOLF,SS,batter,Christian Colon 1,1,FALSE
+COLTON/WOLF,SW,batter,Carlos Santana 27,27,FALSE
+COLTON/WOLF,UT,batter,Craig Gentry 2,2,FALSE
 ERICKSON,1B,batter,Eric Hosmer 18,18,FALSE
 ERICKSON,2B,batter,Alex Rodriguez 8,8,FALSE
 ERICKSON,3B,batter,Rougned Odor 16,16,FALSE
@@ -91,29 +91,6 @@ ERICKSON,P,pitcher,Edinson Volquez 1,1,FALSE
 ERICKSON,SS,batter,Nick Swisher,6,FALSE
 ERICKSON,SW,batter,Danny Santana 15,15,FALSE
 ERICKSON,UT,batter,Shane Victorino 3,3,FALSE
-LAWR MICHAELS,1B,batter,Billy Butler 15,15,FALSE
-LAWR MICHAELS,2B,batter,Nick Castellanos 16,16,FALSE
-LAWR MICHAELS,3B,batter,Micah Johnson 9,9,FALSE
-LAWR MICHAELS,C,batter,Mike Zunino 9,9,FALSE
-LAWR MICHAELS,C,batter,Josh Phegley 3,3,FALSE
-LAWR MICHAELS,CI,batter,Alexei Ramirez 22,22,FALSE
-LAWR MICHAELS,MI,batter,Allen Craig 7,7,FALSE
-LAWR MICHAELS,OF,batter,Kole Calhoun 23,23,FALSE
-LAWR MICHAELS,OF,batter,Yoenis Cespedes 21,21,FALSE
-LAWR MICHAELS,OF,batter,Dustin Ackley 8,8,FALSE
-LAWR MICHAELS,OF,batter,Eduardo Escobar 1,1,FALSE
-LAWR MICHAELS,P,pitcher,Cody Allen 20,20,FALSE
-LAWR MICHAELS,P,pitcher,Chris Archer 17,17,FALSE
-LAWR MICHAELS,P,pitcher,Yordano Ventura 16,16,FALSE
-LAWR MICHAELS,P,pitcher,Chris Tillman 14,14,FALSE
-LAWR MICHAELS,P,pitcher,Tyler Clippard 10,10,FALSE
-LAWR MICHAELS,P,pitcher,Ervin Santana 10,10,FALSE
-LAWR MICHAELS,P,pitcher,Joe Nathan 9,9,FALSE
-LAWR MICHAELS,P,pitcher,Jesse Hahn 7,7,FALSE
-LAWR MICHAELS,P,pitcher,Kendall Graveman 4,4,FALSE
-LAWR MICHAELS,SS,batter,Brett Lawrie 15,15,FALSE
-LAWR MICHAELS,SW,batter,Marco Estrada 2,2,FALSE
-LAWR MICHAELS,UT,batter,Collin Cowgill 2,2,FALSE
 LEIBOWITZ,1B,batter,Adam LaRoche 21,21,FALSE
 LEIBOWITZ,2B,batter,Kyle Seager 24,24,FALSE
 LEIBOWITZ,3B,batter,Ben Zobrist 20,20,FALSE
@@ -160,6 +137,29 @@ LISS,P,pitcher,Daniel Norris 2,2,FALSE
 LISS,SS,batter,Stephen Drew 2,2,FALSE
 LISS,SW,batter,Josh Hamilton 4,4,FALSE
 LISS,UT,batter,Anthony Gose 4,4,FALSE
+MICHAELS,1B,batter,Billy Butler 15,15,FALSE
+MICHAELS,2B,batter,Nick Castellanos 16,16,FALSE
+MICHAELS,3B,batter,Micah Johnson 9,9,FALSE
+MICHAELS,C,batter,Mike Zunino 9,9,FALSE
+MICHAELS,C,batter,Josh Phegley 3,3,FALSE
+MICHAELS,CI,batter,Alexei Ramirez 22,22,FALSE
+MICHAELS,MI,batter,Allen Craig 7,7,FALSE
+MICHAELS,OF,batter,Kole Calhoun 23,23,FALSE
+MICHAELS,OF,batter,Yoenis Cespedes 21,21,FALSE
+MICHAELS,OF,batter,Dustin Ackley 8,8,FALSE
+MICHAELS,OF,batter,Eduardo Escobar 1,1,FALSE
+MICHAELS,P,pitcher,Cody Allen 20,20,FALSE
+MICHAELS,P,pitcher,Chris Archer 17,17,FALSE
+MICHAELS,P,pitcher,Yordano Ventura 16,16,FALSE
+MICHAELS,P,pitcher,Chris Tillman 14,14,FALSE
+MICHAELS,P,pitcher,Tyler Clippard 10,10,FALSE
+MICHAELS,P,pitcher,Ervin Santana 10,10,FALSE
+MICHAELS,P,pitcher,Joe Nathan 9,9,FALSE
+MICHAELS,P,pitcher,Jesse Hahn 7,7,FALSE
+MICHAELS,P,pitcher,Kendall Graveman 4,4,FALSE
+MICHAELS,SS,batter,Brett Lawrie 15,15,FALSE
+MICHAELS,SW,batter,Marco Estrada 2,2,FALSE
+MICHAELS,UT,batter,Collin Cowgill 2,2,FALSE
 MOYER,1B,batter,Victor Martinez 23,23,FALSE
 MOYER,2B,batter,Adrian Beltre 28,28,FALSE
 MOYER,3B,batter,Dustin Pedroia 19,19,FALSE

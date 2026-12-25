@@ -1,27 +1,4 @@
 team_owner,position_slot,player_type,player_name,price,is_keeper
-CARDNER,1B,batter,C Hart,15,FALSE
-CARDNER,2B,batter,Jerry Hairston,1,FALSE
-CARDNER,3B,batter,D Wright,29,FALSE
-CARDNER,C,batter,Lucroy,16,FALSE
-CARDNER,C,batter,M Maldonado,1,FALSE
-CARDNER,CI,batter,Matt Carpenter,14,FALSE
-CARDNER,MI,batter,J Segura,15,FALSE
-CARDNER,OF,batter,Heyward,32,FALSE
-CARDNER,OF,batter,Choo,24,FALSE
-CARDNER,OF,batter,A Eaton,8,FALSE
-CARDNER,OF,batter,K Blanks,1,FALSE
-CARDNER,P,pitcher,Medlen,17,FALSE
-CARDNER,P,pitcher,Axford,15,FALSE
-CARDNER,P,pitcher,Putz,14,FALSE
-CARDNER,P,pitcher,Haren,13,FALSE
-CARDNER,P,pitcher,Edwin Jackson,7,FALSE
-CARDNER,P,pitcher,Maholm,7,FALSE
-CARDNER,P,pitcher,B Arroyo,2,FALSE
-CARDNER,P,pitcher,Hen Alvarez,1,FALSE
-CARDNER,P,pitcher,Heath Bell,1,FALSE
-CARDNER,SS,batter,Desmond,25,FALSE
-CARDNER,SW,batter,J Chacin,1,FALSE
-CARDNER,UT,batter,Bernadina,1,FALSE
 CARTY,1B,batter,Rizzo,22,FALSE
 CARTY,2B,batter,Mark Eillis,5,FALSE
 CARTY,3B,batter,Ju Francisco,9,FALSE
@@ -68,6 +45,29 @@ COCKCROFT,P,pitcher,P Corbin,1,FALSE
 COCKCROFT,SS,batter,P Kozma,3,FALSE
 COCKCROFT,SW,batter,Evan Gattis,2,FALSE
 COCKCROFT,UT,batter,C Yelich,1,FALSE
+GARDNER,1B,batter,C Hart,15,FALSE
+GARDNER,2B,batter,Jerry Hairston,1,FALSE
+GARDNER,3B,batter,D Wright,29,FALSE
+GARDNER,C,batter,Lucroy,16,FALSE
+GARDNER,C,batter,M Maldonado,1,FALSE
+GARDNER,CI,batter,Matt Carpenter,14,FALSE
+GARDNER,MI,batter,J Segura,15,FALSE
+GARDNER,OF,batter,Heyward,32,FALSE
+GARDNER,OF,batter,Choo,24,FALSE
+GARDNER,OF,batter,A Eaton,8,FALSE
+GARDNER,OF,batter,K Blanks,1,FALSE
+GARDNER,P,pitcher,Medlen,17,FALSE
+GARDNER,P,pitcher,Axford,15,FALSE
+GARDNER,P,pitcher,Putz,14,FALSE
+GARDNER,P,pitcher,Haren,13,FALSE
+GARDNER,P,pitcher,Edwin Jackson,7,FALSE
+GARDNER,P,pitcher,Maholm,7,FALSE
+GARDNER,P,pitcher,B Arroyo,2,FALSE
+GARDNER,P,pitcher,Hen Alvarez,1,FALSE
+GARDNER,P,pitcher,Heath Bell,1,FALSE
+GARDNER,SS,batter,Desmond,25,FALSE
+GARDNER,SW,batter,J Chacin,1,FALSE
+GARDNER,UT,batter,Bernadina,1,FALSE
 GIANELLA,1B,batter,Ad Gonzalez,26,FALSE
 GIANELLA,2B,batter,Br Phillips,24,FALSE
 GIANELLA,3B,batter,Han Ramirez,17,FALSE

@@ -148,13 +148,12 @@ if (nrow(oob) > 0L) {
   )
 }
 
-# Cross-check against tout_wars_auctions$team_owner is intentionally omitted.
-# The auction CSV source uses a mix of last-name and full-name conventions
-# across years (and has at least one known typo: "SHECHTER" vs "SCHECHTER"),
-# while the team-stats scraper produces full names from Onroto. A clean
-# cross-check requires first normalizing the auction-side names, which is
-# out of scope for the team-season build. Until that lands, downstream code
-# that wants to join the two datasets must perform fuzzy matching itself.
+# There is no hard cross-check against tout_wars_auctions$team_owner. Both
+# datasets use the same owner spellings (.canonicalize_tw_owner()), but the two
+# sources credit six team-seasons to different people, e.g. a partnership in
+# one and a single owner in the other: 2012 nl MELNICK, 2020 mixed MCCAFFREY,
+# 2022 nl WILDERMAN, 2023 nl ADLER/HERTZ, 2024 mixed CARTER and 2025 mixed
+# COHEN/ENGEL (auction names).
 
 # ---- 9. Final shape ---------------------------------------------------------
 final_cols <- c(
