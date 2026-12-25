@@ -18,8 +18,12 @@ values: \code{"C"}, \code{"1B"}, \code{"2B"}, \code{"3B"}, \code{"SS"}, \code{"M
 \code{position_slot}: \code{"P"} (and historically \code{"SP"}, \code{"RP"}) maps to
 \code{"pitcher"}; everything else is \code{"batter"}.}
 \item{player_name}{Character. Player name as recorded in the source CSV,
-whitespace-trimmed. Not normalized to any external player-ID source.}
-\item{price}{Integer. Auction price in dollars. Non-negative.}
+whitespace-trimmed. The 2015 AL source also writes the price after each
+name; that number is removed. Not normalized to any external player-ID
+source.}
+\item{price}{Integer. Auction price in dollars. Non-negative. Two 2015 AL
+prices differ from the source CSV because the roster files show another
+price: Justin Smoak (5, not 6) and Koji Uehara (15, not 13).}
 \item{is_keeper}{Logical. Always \code{FALSE} — Tout Wars is not a keeper league.}
 }
 }

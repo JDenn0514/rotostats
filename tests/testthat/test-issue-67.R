@@ -182,9 +182,10 @@ test_that("a pitcher with 0 IP keeps the walks; a position player does not", {
   expect_equal(out$h_pit_eq, 190L)
 })
 
-test_that("2015 AL SHANDLER totals $261, as in the source file", {
-  # The source sheet itself shows -1 left to spend for this team.
+test_that("2015 AL SHANDLER totals $260, after the issue #82 correction", {
+  # The source sheet has Justin Smoak at $6, for $261 and -1 left to spend. The
+  # roster file and the number in his name cell both say $5.
   shandler <- tout_wars_auctions$year == 2015 & tout_wars_auctions$league == "al" &
     tout_wars_auctions$team_owner == "SHANDLER"
-  expect_equal(sum(tout_wars_auctions$price[shandler]), 261L)
+  expect_equal(sum(tout_wars_auctions$price[shandler]), 260L)
 })
