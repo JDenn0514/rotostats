@@ -828,7 +828,114 @@ utils::globalVariables(".data")
 # default. 2012 NL ran with 13 teams instead of the usual 12.
 .tw_team_count_overrides <- list("2012-nl" = 13L)
 
+# Price corrections, by file. Each row names one pick whose price cell in the
+# downloaded source file is wrong. `source_price` must match that cell, so a
+# correction cannot silently outlive a change to the source file.
+#
+# Evidence for 2015-al (issue #82), from the roster files in
+# data-raw/sources/tout-wars/rosters/:
+#   - Justin Smoak, SHANDLER: 2015-al-batters.csv has salary 5. The name cell
+#     in auctions/2015-al.csv also says 5 ("Justin Smoak 5"); its price cell
+#     says 6, which puts the team at $261, over the $260 budget.
+#   - Koji Uehara, PODHORZER: 2015-al-pitchers.csv has salary 15. The name cell
+#     also says 15 ("Koji Uehara 15"); its price cell says 13.
+# The sheet's "Left to Spend" row (-1 and 3) fits the uncorrected prices, but it
+# is presumably calculated from the price column, so it is not independent.
+.tw_auction_price_corrections <- list(
+  "2015-al" = data.frame(
+    team_owner   = c("SHANDLER", "PODHORZER"),
+    player_name  = c("Justin Smoak", "Koji Uehara"),
+    source_price = c(6L, 13L),
+    price        = c(5L, 15L)
+  )
+)
+
+#' Remove prices from player names and apply recorded price corrections.
+#'
+#' The 2015-al source file writes the price into the name cell as well as the
+#' price cell (`"Jose Abreu 36"`, `36`). A trailing number is removed only when
+#' it equals the pick's price, after any correction from
+#' `.tw_auction_price_corrections`. Every pick whose number disagrees with the
+#' source price is reported: as a message when a recorded correction settles
+#' it, and as a warning (with name and price left alone) when nothing does.
+#'
+#' @param picks Tibble returned by a `.parse_tw_auction_*()` parser.
+#' @param key File key, e.g. `"2015-al"`.
+#' @param path Source path (for messages).
+#' @return `picks` with cleaned names and prices, sorted like the parser output.
+#' @keywords internal
+#' @noRd
+.fix_tw_names_and_prices <- function(picks, key, path) {
+  pattern <- "^(.*\\S)\\s+([0-9]+)$"
+  has_number <- grepl(pattern, picks$player_name)
+  bare_name <- sub(pattern, "\\1", picks$player_name)
+  name_price <- rep(NA_real_, nrow(picks))
+  name_price[has_number] <- as.numeric(
+    sub(pattern, "\\2", picks$player_name[has_number])
+  )
+  source_price <- picks$price
+
+  corrections <- .tw_auction_price_corrections[[key]]
+  for (i in seq_len(NROW(corrections))) {
+    fix <- corrections[i, ]
+    hit <- which(
+      picks$team_owner == fix$team_owner &
+        bare_name == fix$player_name &
+        source_price == fix$source_price
+    )
+    if (length(hit) != 1L) {
+      cli::cli_abort(
+        c("A recorded price correction does not match {.file {path}}.",
+          "x" = "Expected 1 pick of {fix$player_name} by {fix$team_owner} at ${fix$source_price}, found {length(hit)}.",
+          "i" = "Update .tw_auction_price_corrections in R/utils-tout-wars.R."),
+        class = "rotostats_error_auction_price_correction"
+      )
+    }
+    picks$price[hit] <- fix$price
+  }
+
+  is_price <- has_number & name_price == picks$price
+  picks$player_name[is_price] <- bare_name[is_price]
+
+  describe <- function(rows) {
+    stats::setNames(
+      sprintf(
+        "%s, %s: name says $%.0f, price cell says $%d.",
+        bare_name[rows], picks$team_owner[rows], name_price[rows],
+        source_price[rows]
+      ),
+      rep("*", length(rows))
+    )
+  }
+  disagrees <- has_number & name_price != source_price
+  settled <- which(disagrees & is_price)
+  if (length(settled) > 0) {
+    details <- describe(settled)
+    cli::cli_inform(c(
+      "Corrected {length(settled)} price{?s} that disagreed with the name in {.file {path}}.",
+      details
+    ))
+  }
+  unsettled <- which(has_number & !is_price)
+  if (length(unsettled) > 0) {
+    details <- describe(unsettled)
+    cli::cli_warn(
+      c("{length(unsettled)} player name{?s} in {.file {path}} end{?s/} with a number that is not the price.",
+        details,
+        "i" = "Name and price left as they are. Check the roster files, then record a correction in .tw_auction_price_corrections."),
+      class = "rotostats_warning_auction_name_price_mismatch"
+    )
+  }
+
+  dplyr::arrange(
+    picks,
+    .data$team_owner, .data$position_slot, dplyr::desc(.data$price)
+  )
+}
+
 #' Normalize a single Tout Wars auction CSV via dispatch on (year, league).
+#'
+#' Runs the file's parser, then `.fix_tw_names_and_prices()`.
 #'
 #' @param path Path to raw CSV.
 #' @param year Integer.
@@ -848,5 +955,6 @@ utils::globalVariables(".data")
   if (is.null(expected_teams)) expected_teams <- .tw_team_counts[[league]]
   parser <- .tw_auction_overrides[[key]]
   if (is.null(parser)) parser <- .parse_tw_auction_standard
-  parser(path, expected_teams = expected_teams)
+  picks <- parser(path, expected_teams = expected_teams)
+  .fix_tw_names_and_prices(picks, key = key, path = path)
 }
