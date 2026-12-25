@@ -20,12 +20,18 @@ get_projections(
 \code{NULL} (default) resolves to the current calendar year; passing any
 other value aborts.}
 
-\item{player_type}{One of \code{"batters"}, \code{"pitchers"}, or \code{"both"} (default).}
+\item{player_type}{One of \code{"batters"}, \code{"pitchers"}, or \code{"both"} (default).
+Custom rows labelled \code{"two_way"} are kept in every case.}
 
 \item{data}{Required when \code{source = "custom"}; a data.frame containing at
-minimum one of \code{name} or \code{playerid}, plus one column per scored
-category. Passed through unchanged (no normalization is applied),
-coerced to a tibble on return.}
+minimum one of \code{player_name} (or \code{name}) or \code{player_id} (or \code{playerid}),
+plus one column per scored category. \code{\link[=replacement_level]{replacement_level()}} needs both,
+along with \code{pos_eligibility}. Column names are matched without regard to
+case and returned under the names described in Value; \code{pos} or \code{minpos}
+becomes \code{pos_eligibility}, with \code{/} separators changed to \code{|}. An
+optional \code{player_type} column must hold \code{"batter"}, \code{"pitcher"}, or
+\code{"two_way"}; without it, the type is inferred from \code{pos_eligibility},
+then \code{IP}.}
 
 \item{mlb_only}{Logical, default \code{TRUE}. When \code{TRUE}, rows whose \code{league}
 value is not \code{"AL"} or \code{"NL"} (including \code{NA}) are dropped after fetch.
@@ -46,6 +52,11 @@ spellings (\code{k} and \code{so} for pitchers, \code{`k/9`} and \code{`so/9`},
 plugs into \code{\link[=replacement_level]{replacement_level()}} and \code{\link[=sgp]{sgp()}} without further
 reshaping. Some categories are missing from some systems (e.g. \code{QS} from
 ZiPS).
+
+Custom data comes back under the same names, lowercased, with missing
+\code{svhd}, \code{so}, and strikeout spellings derived the same way. Pitchers
+supplied without a position column get \code{"P"}, unless batters are returned
+with them. Columns that are neither supplied nor derivable are not added.
 }
 \description{
 Retrieves projections for the current MLB season from one of six FanGraphs
@@ -54,7 +65,7 @@ THE BAT X) or accepts a user-supplied data frame of custom projections.
 The returned tibble is in long format: one row per player, with a
 \code{player_type} column (\code{"batter"} / \code{"pitcher"}) distinguishing the two
 groups. \code{svhd} is derived as \code{sv + hld}. Pitcher rows include an \code{so}
-column: when FanGraphs supplies \code{SO}, it is passed through (lowercased);
+column: projected strikeouts (\code{SO} or \code{K}) are used when supplied;
 otherwise it is derived as \code{`k/9` * ip / 9}.
 }
 \examples{
@@ -68,6 +79,18 @@ proj_all <- get_projections(source = "steamer", mlb_only = FALSE)
 # Pitchers only
 pit <- get_projections(source = "thebat", player_type = "pitchers")
 }
+
+# Your own projections
+get_projections(
+  source = "custom",
+  data = data.frame(
+    name = c("Batter A", "Pitcher B"),
+    playerid = c("1", "2"),
+    pos = c("SS/OF", "SP"),
+    HR = c(25, NA),
+    K = c(NA, 200)
+  )
+)
 
 }
 \seealso{

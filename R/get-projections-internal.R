@@ -52,7 +52,7 @@ VALID_PLAYER_TYPES <- c("batters", "pitchers", "both")
   cur <- .current_season_year()
   if (is.null(year)) return(cur)
   if (!is.numeric(year) || length(year) != 1L || is.na(year) ||
-      year != as.integer(year) || as.integer(year) != cur) {
+      year != cur) {
     cli::cli_abort(
       c(
         "FanGraphs projections are only available for the current season.",
@@ -96,10 +96,14 @@ VALID_PLAYER_TYPES <- c("batters", "pitchers", "both")
       class = "rotostats_error_invalid_custom_data"
     )
   }
-  if (!any(c("name", "playerid") %in% names(data))) {
+  id_cols <- c(
+    "player_name", "player_id",
+    names(CUSTOM_COLUMN_ALIASES)[CUSTOM_COLUMN_ALIASES %in% c("player_name", "player_id")]
+  )
+  if (!any(id_cols %in% tolower(names(data)))) {
     cli::cli_abort(
       c(
-        "{.arg data} must contain at least one of {.field name} or {.field playerid}.",
+        "{.arg data} must contain at least one of {.field player_name} (or {.field name}) or {.field player_id} (or {.field playerid}).",
         i = "Columns present: {.val {names(data)}}."
       ),
       class = "rotostats_error_invalid_custom_data"
@@ -220,6 +224,17 @@ PROJECTION_COLUMN_RENAME <- c(
   `K/BB`     = "so/bb"
 )
 
+# Lowercase spellings accepted in custom data, on top of the exact FanGraphs
+# names above. `name` comes last so a more specific column wins.
+#' @noRd
+CUSTOM_COLUMN_ALIASES <- c(
+  stats::setNames(
+    PROJECTION_COLUMN_RENAME,
+    tolower(names(PROJECTION_COLUMN_RENAME))
+  ),
+  name = "player_name"
+)
+
 #' @noRd
 .normalize_projection_cols <- function(df) {
   nm <- names(df)
@@ -270,8 +285,13 @@ PROJECTION_COLUMN_RENAME <- c(
 
 #' @noRd
 .derive_so <- function(df) {
-  if (!all(c("k/9", "ip") %in% names(df))) return(df)
   if ("so" %in% names(df)) return(df)
+  # Projected strikeouts beat a value rebuilt from the rounded rate.
+  if ("k" %in% names(df)) {
+    df$so <- df$k
+    return(df)
+  }
+  if (!all(c("k/9", "ip") %in% names(df))) return(df)
   df$so <- df[["k/9"]] * df$ip / 9
   df
 }
@@ -363,6 +383,61 @@ PROJECTION_COLUMN_RENAME <- c(
     ),
     class = "rotostats_error_missing_player_type"
   )
+}
+
+# Give custom data the column names FanGraphs output has.
+#' @noRd
+.normalize_custom_cols <- function(df) {
+  df <- .normalize_projection_cols(as.data.frame(df))
+  for (alias in names(CUSTOM_COLUMN_ALIASES)) {
+    target <- CUSTOM_COLUMN_ALIASES[[alias]]
+    hits <- which(names(df) == alias)
+    if (length(hits) == 1L && !(target %in% names(df))) {
+      names(df)[hits] <- target
+    }
+  }
+  if ("pos_eligibility" %in% names(df)) {
+    df$pos_eligibility <- gsub("/", "|", df$pos_eligibility, fixed = TRUE)
+    return(df)
+  }
+  .normalize_pos_eligibility(df)
+}
+
+# Add the pitching columns FanGraphs output derives. As there, `k`, `so`, and
+# `svhd` added here are filled on pitching rows only: a batter's `so` is not a
+# scored `k`.
+#' @noRd
+.add_custom_pitching_cols <- function(df) {
+  is_pit <- df$player_type %in% c("pitcher", "two_way")
+  if (!any(is_pit)) return(.add_strikeout_names(df, "batters"))
+
+  out <- df
+  # As in FanGraphs output, pitchers without a position column are "P".
+  if (!("pos_eligibility" %in% names(out)) && all(df$player_type %in% "pitcher")) {
+    out$pos_eligibility <- "P"
+  }
+  if (!("svhd" %in% names(out))) out <- .derive_svhd(out)
+  out <- .derive_so(out)
+  out <- .add_strikeout_names(out, "pitchers")
+  for (col in setdiff(c("k", "so", "svhd"), names(df))) {
+    if (col %in% names(out)) out[[col]][!is_pit] <- NA
+  }
+  out
+}
+
+#' @noRd
+.filter_custom_player_type <- function(df, player_type) {
+  if (player_type == "both") return(df)
+  side <- if (player_type == "batters") "batter" else "pitcher"
+  df[df$player_type %in% c(side, "two_way"), , drop = FALSE]
+}
+
+#' @noRd
+.prepare_custom_projections <- function(df, player_type) {
+  df <- .normalize_custom_cols(df)
+  df <- .classify_custom_player_type(df)
+  df <- .filter_custom_player_type(df, player_type)
+  .add_custom_pitching_cols(df)
 }
 
 #' @noRd
