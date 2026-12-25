@@ -175,6 +175,14 @@ test_that("category counts of weight_method use rostered players", {
   )
 })
 
+test_that("weight_method does nothing when rostered batters contribute nothing", {
+  p <- players_54()
+  # Only the unrostered batters have home runs or hits
+  p[c(1, 2, 4, 5), c("HR", "AVG")] <- 0
+  z <- quiet_54(zaa(replacement = repl_54(p), weight_method = "linear"))
+  expect_equal(attr(z, "multiplier"), rep(1, 12))
+})
+
 test_that("a rostered pool without spread gives 0, and without the stat NA", {
   p <- players_54()
   # Only the unrostered catcher differs
