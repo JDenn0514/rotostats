@@ -79,9 +79,11 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   `"sgp_pool"` — pool-marginal method (requires `sgp_denominators`
 #'   calibrated with `rate_conversion = "blended_pool"`).
 #' @param cliff_method Character scalar.  `"mad"` (default), `"fisher_jenks"`,
-#'   or `"gap_ratio"`.  Controls cliff detection algorithm.
-#' @param cliff_gap_ratio_threshold Numeric in `(0, 1)`.  Threshold for
-#'   `cliff_method = "gap_ratio"` (default `0.375`).
+#'   or `"gap_ratio"`.  How a cliff is found; see the section on cliff
+#'   detection.
+#' @param cliff_gap_ratio_threshold Numeric in `(0, 1)`.  Smallest gap that
+#'   counts as a cliff with `cliff_method = "gap_ratio"`, as a share of the
+#'   band's range (default `0.375`).
 #' @param catcher_adjustment_method Character scalar.  `"split_pool"`
 #'   (default), `"positional_default"`, `"partial_offset"`, or `"none"`.
 #'   Controls catcher-specific scarcity-premium override.
@@ -96,8 +98,9 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   [zar()], [pvm()] or [par()].  Default `FALSE`.
 #' @param band_width Integer or `NULL`.  Band half-width K.  Overrides
 #'   `replacement_params$band_width_K` when non-NULL.
-#' @param cliff_threshold Numeric.  Cliff detection threshold (default `1.5`).
-#'   Overrides `replacement_params$cliff_threshold`.
+#' @param cliff_threshold Numeric.  Smallest gap that counts as a cliff with
+#'   `cliff_method = "mad"`, in units of the band's [stats::mad()] (default
+#'   `1.5`).  Overrides `replacement_params$cliff_threshold`.
 #' @param rate_denominators Named character vector or `NULL`.  Extends or
 #'   overrides the built-in rate-stat denominator lookup (see
 #'   [rate_stat_denominators()]).
@@ -139,6 +142,33 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' and positions.  Use 0, not `NA`, for a counting stat the player is projected
 #' not to earn, such as a starter's saves.
 #'
+#' @section Cliff detection:
+#' A cliff is a large gap in one stat between players just below the roster
+#' boundary.  Players below the gap are left out of the replacement line; players
+#' above it, and players missing the stat, stay in.  The stat is HR for batters
+#' and ERA for pitchers, or the first category on that side if those are not
+#' scored.
+#'
+#' **Detection does not run with the default settings.**  A position needs at
+#' least `replacement_params$cliff_min_n` (4) players below the boundary who have
+#' the stat, and the band holds at most
+#' `min(band_width, floor(n_teams * slots / 4))` of them.  So it needs
+#' `band_width` of 4 or more and at least 16 rostered players at the position
+#' (never at a one-slot position in a 12-team league), or a lower `cliff_min_n`.
+#' Otherwise the whole band is used and `cliff_detected` is `FALSE`.
+#'
+#' The methods differ in which gaps count:
+#' \describe{
+#'   \item{`"mad"`}{A gap of at least `cliff_threshold` times the band's
+#'     [stats::mad()], which already includes the 1.4826 factor.  None is
+#'     reported when the MAD is 0, that is, when over half the band is tied.}
+#'   \item{`"gap_ratio"`}{A gap of at least `cliff_gap_ratio_threshold` times
+#'     the band's range.}
+#'   \item{`"fisher_jenks"`}{The best split of the band into two groups, if the
+#'     boundary player is in the better group and someone below the boundary is
+#'     in the worse one.  There is no minimum gap, so it reports cliffs often.}
+#' }
+#'
 #' @return A named list with elements:
 #'   \describe{
 #'     \item{`replacement_stats`}{data.frame — one row per position (positions
@@ -152,7 +182,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'       `positional_adjustment_method = "sgp"`.}
 #'     \item{`cliff_metric`}{data.frame — one row per position with columns
 #'       `position`, `cliff_detected`, `cliff_location`, `cliff_magnitude`,
-#'       `swingman`, `n_band_players`.}
+#'       `swingman`, `n_band_players`.  With the players below the boundary
+#'       sorted best to worst on the cliff stat, `cliff_location` is the place of
+#'       the first one below the cliff.  `cliff_magnitude` is the size of the
+#'       gap in units of the stat, for every `cliff_method`.}
 #'     \item{`two_way_players`}{Character vector of `player_id`s with PAR > 0
 #'       in both batter and pitcher roles.}
 #'     \item{`pool_diagnostics`}{List with `position_sd_ratio`: named numeric
@@ -676,8 +709,14 @@ replacement_level <- function(
   # Stat used for cliff detection on each side
   cliff_cat_h <- if ("HR" %in% batting_cats_upper) "HR" else batting_cats_upper[1L]
   cliff_cat_p <- if ("ERA" %in% pitcher_cats_upper) "ERA" else pitcher_cats_upper[1L]
-  cliff_vals_h <- if (!is.na(cliff_cat_h)) projections[[cliff_cat_h]]
-  cliff_vals_p <- if (!is.na(cliff_cat_p)) projections[[cliff_cat_p]]
+  # Signed so that higher is better
+  cliff_vals <- function(cat) {
+    if (!is.na(cat)) {
+      projections[[cat]] * if (cat %in% inverse_cats) -1 else 1
+    }
+  }
+  cliff_vals_h <- cliff_vals(cliff_cat_h)
+  cliff_vals_p <- cliff_vals(cliff_cat_p)
   cliff_args <- list(
     cliff_method = cliff_method,
     cliff_threshold = cliff_thr,

@@ -92,10 +92,12 @@ pass's replacement rate at the player's position.  Or
 calibrated with \code{rate_conversion = "blended_pool"}).}
 
 \item{cliff_method}{Character scalar.  \code{"mad"} (default), \code{"fisher_jenks"},
-or \code{"gap_ratio"}.  Controls cliff detection algorithm.}
+or \code{"gap_ratio"}.  How a cliff is found; see the section on cliff
+detection.}
 
-\item{cliff_gap_ratio_threshold}{Numeric in \verb{(0, 1)}.  Threshold for
-\code{cliff_method = "gap_ratio"} (default \code{0.375}).}
+\item{cliff_gap_ratio_threshold}{Numeric in \verb{(0, 1)}.  Smallest gap that
+counts as a cliff with \code{cliff_method = "gap_ratio"}, as a share of the
+band's range (default \code{0.375}).}
 
 \item{catcher_adjustment_method}{Character scalar.  \code{"split_pool"}
 (default), \code{"positional_default"}, \code{"partial_offset"}, or \code{"none"}.
@@ -115,8 +117,9 @@ normalized, not the projections, so the result can't be used with \code{\link[=z
 \item{band_width}{Integer or \code{NULL}.  Band half-width K.  Overrides
 \code{replacement_params$band_width_K} when non-NULL.}
 
-\item{cliff_threshold}{Numeric.  Cliff detection threshold (default \code{1.5}).
-Overrides \code{replacement_params$cliff_threshold}.}
+\item{cliff_threshold}{Numeric.  Smallest gap that counts as a cliff with
+\code{cliff_method = "mad"}, in units of the band's \code{\link[stats:mad]{stats::mad()}} (default
+\code{1.5}).  Overrides \code{replacement_params$cliff_threshold}.}
 
 \item{rate_denominators}{Named character vector or \code{NULL}.  Extends or
 overrides the built-in rate-stat denominator lookup (see
@@ -172,7 +175,10 @@ premiums by position, or \code{NULL} on pass 1 when
 \code{positional_adjustment_method = "sgp"}.}
 \item{\code{cliff_metric}}{data.frame — one row per position with columns
 \code{position}, \code{cliff_detected}, \code{cliff_location}, \code{cliff_magnitude},
-\code{swingman}, \code{n_band_players}.}
+\code{swingman}, \code{n_band_players}.  With the players below the boundary
+sorted best to worst on the cliff stat, \code{cliff_location} is the place of
+the first one below the cliff.  \code{cliff_magnitude} is the size of the
+gap in units of the stat, for every \code{cliff_method}.}
 \item{\code{two_way_players}}{Character vector of \code{player_id}s with PAR > 0
 in both batter and pitcher roles.}
 \item{\code{pool_diagnostics}}{List with \code{position_sd_ratio}: named numeric
@@ -217,6 +223,35 @@ players who have the rate.  When nobody in the band has a value, the line is
 \code{NA}.  One \code{rotostats_warning_missing_stat} warning lists the affected stats
 and positions.  Use 0, not \code{NA}, for a counting stat the player is projected
 not to earn, such as a starter's saves.
+}
+
+\section{Cliff detection}{
+
+A cliff is a large gap in one stat between players just below the roster
+boundary.  Players below the gap are left out of the replacement line; players
+above it, and players missing the stat, stay in.  The stat is HR for batters
+and ERA for pitchers, or the first category on that side if those are not
+scored.
+
+\strong{Detection does not run with the default settings.}  A position needs at
+least \code{replacement_params$cliff_min_n} (4) players below the boundary who have
+the stat, and the band holds at most
+\code{min(band_width, floor(n_teams * slots / 4))} of them.  So it needs
+\code{band_width} of 4 or more and at least 16 rostered players at the position
+(never at a one-slot position in a 12-team league), or a lower \code{cliff_min_n}.
+Otherwise the whole band is used and \code{cliff_detected} is \code{FALSE}.
+
+The methods differ in which gaps count:
+\describe{
+\item{\code{"mad"}}{A gap of at least \code{cliff_threshold} times the band's
+\code{\link[stats:mad]{stats::mad()}}, which already includes the 1.4826 factor.  None is
+reported when the MAD is 0, that is, when over half the band is tied.}
+\item{\code{"gap_ratio"}}{A gap of at least \code{cliff_gap_ratio_threshold} times
+the band's range.}
+\item{\code{"fisher_jenks"}}{The best split of the band into two groups, if the
+boundary player is in the better group and someone below the boundary is
+in the worse one.  There is no minimum gap, so it reports cliffs often.}
+}
 }
 
 \examples{
