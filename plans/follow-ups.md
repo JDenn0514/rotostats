@@ -6,63 +6,113 @@ or fix in passing.
 
 ---
 
-## 1. `pos_eligibility` delimiter mismatch
+## Closed
 
-**Surfaced:** 2026-04-27, during auction CSV cleanup brainstorm.
-
-`replacement_from_prices()` documents pipe-delimited eligibility strings, but
-the tout-wars rosters scraper emits comma-delimited.
-
-- [R/replacement.R:1146](../R/replacement.R) — `pos_eligibility` documented as `"1B|3B"` (pipe).
-- [plans/specs/2026-04-26-tout-wars-scrapers-design.md:96](specs/2026-04-26-tout-wars-scrapers-design.md) — rosters output documented as `"1B,SW,INF"` (comma).
-
-**Why it matters:** any code path that joins rosters → prices → `replacement_from_prices()` will silently misparse eligibility (treating the whole string as one position).
-
-**Decision needed:** pick one canonical delimiter project-wide. Pipe is more conventional for "any-of" semantics (matches regex alternation); comma is more human-readable. Once chosen, update the other site and add a one-line normalizer at the consumer boundary so future inputs that disagree are coerced rather than silently broken.
-
----
-
-## 2. `player_type` vocabulary drift (`batter` vs. `hitter`)
-
-**Surfaced:** 2026-04-27, during auction CSV cleanup brainstorm.
-
-Three vocabularies coexist in the codebase:
-
-| Surface | Value | Location |
-|---|---|---|
-| `league_history(prices=)` validate input | `"batter"` / `"pitcher"` | [R/league-history.R:243](../R/league-history.R) |
-| `par()` output column | `"batter"` / `"pitcher"` | [R/par.R:467](../R/par.R) |
-| `sgp()` internal (after silent normalize) | `"hitter"` / `"pitcher"` | [R/sgp.R:632-633](../R/sgp.R) |
-| `.classify_category_side()` return | `"batter"` / `"pitcher"` | called from [R/sgp.R:419-422](../R/sgp.R) |
-| Rate-stat registry `pool_type` | `"hitter"` / `"pitcher"` | [R/rate-stat-formulas.R](../R/rate-stat-formulas.R) |
-
-`sgp()` papers over the mismatch with a silent `"batter" -> "hitter"` rewrite at line 632. Not a bug — but the dual vocabulary is a footgun for anyone editing internals.
-
-**Decision needed:** pick one canonical term (`"batter"` is the public-facing default; `"hitter"` is the registry default). Either rename the registry's `pool_type` to `"batter"`, or rename the public surface to `"hitter"`. Then delete the silent normalization.
-
-**Suggested:** keep `"batter"` (already public-facing, already in `league_history` validation, already documented in user-visible columns). Rename registry `pool_type = "hitter"` entries to `"batter"` and drop the line-632 normalization.
+- ~~1. `pos_eligibility` delimiter mismatch~~ Done in #48. Pipes are canonical;
+  commas and slashes are converted wherever eligibility is read
+  (`.normalize_eligibility()` in `R/player-rows.R`).
+- ~~2. `player_type` vocabulary drift (`batter` vs. `hitter`)~~ Resolved. Arguments,
+  output values, `pool_type`, and `pool_sizes()` all use `"batter"`, and the silent
+  rewrite in `sgp()` is gone. "Hitters" remains only as an English word in
+  `dollar_values()` messages and in `specs/`.
+- ~~3. Cross-year owner-identity drift in `tout_wars_auctions`~~ Done in #67, with an
+  explicit alias table (`.tw_owner_aliases` in `R/utils-tout-wars.R`). Item 9 lists
+  what is still uncertain.
 
 ---
 
-## 3. Cross-year owner-identity drift in `tout_wars_auctions`
+## 4. `run_study_e_only.R` cannot run
 
-**Surfaced:** 2026-04-27, during the final review of `feature/auction-csv-normalization`.
+**Surfaced:** 2026-12-25, in #96. The other two simulation scripts were fixed there.
 
-`tout_wars_auctions` contains both first-name-last-name and last-name-only spellings of the same owner across years. Examples:
+`inst/simulations/run_study_e_only.R` passes `league_config(categories = )`, which no
+longer exists, and fails under `Rscript` before that, because it calls `sys.frame(1)`
+outside `source()`. Copy the two fixes from `inst/simulations/replacement-mc.R`, or
+delete the script: Study E is part of that one.
 
-- `"PODHORZER"` (2014–2019) vs `"MIKE PODHORZER"` (2020–2026)
-- `"MELCHIOR"` (early years) vs `"AL MELCHIOR"` (later)
-- COLTON/WOLF partnership: `"COLTON/WOLF"`, `"COLTON WOLF"`, `"COLTON AND THE WOLFMAN"`, `"COLTON AND WOLF"`, `"GLENN COLTON/RICK WOLF"` (5 distinct spellings)
+---
 
-`R/utils-tout-wars.R:9-14` (`.tw_owner_aliases`) only normalizes the COLTON/WOLF partnership patterns; it doesn't strip first names from individual owners. Multi-token names like `"Mike Podhorzer"` upcase to `"MIKE PODHORZER"` rather than canonicalizing to `"PODHORZER"`.
+## 5. Study C of `replacement-mc.R` needs a full run
 
-**Why it matters:** any year-over-year `group_by(team_owner)` summary will silently miscount owners with first-name drift. Joins against an external owner master will fragment.
+**Surfaced:** 2026-12-25, in #96.
 
-**Decision needed:** pick a canonicalization strategy. Either:
-- (a) Extend `.tw_owner_aliases` with explicit per-owner mappings (~30+ entries; safest but high-touch), or
-- (b) Add a "last-token-of-the-string" rule in `.canonicalize_tw_owner()` (covers most cases but breaks compound surnames like `"VAN RIPER"`).
+Study C asks that 99% of the multi-position pools converge within a median of 5 passes.
+Its recorded result of 100% counted cycles as convergence, which #56 stopped. In a
+20-replication run on 2026-12-25, 13 pools settled (65%), the median was 6 passes, and
+the other 7 ended in `rotostats_warning_assignment_cycle`. The other studies passed.
+#96 saw 1 of 3 settle. Its Study A failure did not repeat with 20 replications.
 
-**Suggested:** option (a). Build the alias table by inspecting `unique(tout_wars_auctions$team_owner)` once; map each first-name-last-name variant to its last-name canonical form. Add tests for the new aliases. The current `.tw_owner_aliases` already has the right shape for this.
+**Decision needed:** run all 500 replications, then decide whether the target or
+`reassign_positions()` should change. The study's pools have many more multi-position
+players than a real projection set.
+
+---
+
+## 6. Custom projections keep commas in `pos_eligibility`
+
+**Surfaced:** 2026-12-25, in #78.
+
+`get_projections("custom")` classifies `"SP,RP"` correctly but returns it with the
+comma, although it converts slashes. The valuation functions convert it, so only
+callers who split the column themselves are affected. Use `.normalize_eligibility()` in
+`.normalize_custom_cols()` (`R/get-projections-internal.R`).
+
+---
+
+## 7. `replacement_from_prices()` cannot learn a league's lower-is-better stats
+
+**Surfaced:** 2026-12-25, in #73 and #93.
+
+It takes no config and always uses `inverse_categories()`. L, BS, and walks or home
+runs allowed under the plain names `BB` and `HR` therefore count as higher-is-better in
+trimming and positional adjustments. Replacement lines themselves don't depend on
+direction. The help page says so. An `inverse_categories` argument would fix it.
+
+---
+
+## 8. Replacement level and `pvm()`: open edge cases
+
+**Surfaced:** 2026-12-25, in the audit PRs. All were reproduced on `develop`.
+
+- **Starting positions that can't fill a position** (#84). When most shortstops are
+  listed as `"1B|SS"`, `replacement_level()` aborts on the first pass with
+  `rotostats_error_pool_too_small`, although moving players would fill the position.
+- **`cliff_method = "fisher_jenks"` has no minimum gap** (#89). It reports a cliff in
+  about half of smooth, normally distributed pools (110 of 200) with
+  `band_width = 6`. Adding a threshold needs a decision.
+- **A stat missing at every position of a side** (#96). `pvm()` then uses a baseline of
+  0. All production of a counting stat counts as above replacement, AVG overstates
+  everyone, and ERA aborts with `rotostats_error_zero_pool`.
+- **Missing-stat advice in `replacement_from_prices()`** (#93). The shared warning says
+  "projected for none", but these are actual stats.
+- **Custom rate stats in `zaa(stats, config)`** (#94). Without a `replacement` object
+  there is no way to declare one, so it counts as a counting stat.
+
+---
+
+## 9. Tout Wars data questions
+
+**Surfaced:** 2026-12-25, in #76 and #86.
+
+- 2010 AL `Rick/Glenn` is merged into `COLTON/WOLF` without a roster match. Owners in
+  2012 Mixed and all 2026 leagues are matched by name only.
+- Six teams are credited to different people in the auction and standings sources, so
+  they don't join: 2012 NL, 2020 Mixed, 2022 NL, 2023 NL, 2024 Mixed, 2025 Mixed.
+- Seven 2015 AL prices differ from the roster files while name and price cell agree.
+  They were left as they are.
+
+---
+
+## 10. Code that cannot be reached, and errors without a class
+
+**Surfaced:** 2026-12-25, in #78, #92, and #69.
+
+- The `multi_pos = "all"` guards in `R/zar.R` and `R/pvm.R` only see hand-built objects
+  until that option is built.
+- `R/par.R` and `R/pvm.R` fall back to eligibility for rows without a position, and
+  then drop those rows.
+- `cli_abort()` is called without a class in `assert_replacement_output_contract()`
+  (internal checks) and in `detect_cliff()` when `classInt` is not installed.
 
 ---
 
