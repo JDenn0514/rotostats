@@ -92,6 +92,21 @@ unweighted population mean and SD directly.
 Lower-is-better categories are negated so that positive z = positive
 standings contribution (see Sign convention).
 }
+\section{Missing stats}{
+
+A player whose value for a scored category is missing (\code{NA}, \code{NaN} or
+infinite) gets \code{NA} in that category and is left out of the pool's mean and
+SD. One \code{rotostats_warning_missing_stat} warning lists each affected category
+and how many players are missing it. Players without playing time are
+reported by \code{rotostats_warning_zero_playing_time} instead. Use 0, not \code{NA},
+for a counting stat the player is projected not to earn, such as a starter's
+saves.
+
+When every player in a pool has the same value, or only one has a value,
+those players get 0. When nobody in a pool has a value, the category is \code{NA}
+for the whole pool.
+}
+
 \section{Sign convention}{
 
 Lower-is-better categories, rate or counting, are negated: a positive z-score
