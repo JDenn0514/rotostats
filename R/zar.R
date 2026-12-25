@@ -250,7 +250,10 @@ zar <- function(
       batting_categories
     }
 
-    side_rate_vols <- .rate_volume_cols(toupper(side_categories), side_key)
+    side_rate_vols <- .rate_volume_cols(
+      toupper(side_categories), side_key,
+      attr(replacement, "rate_denominators")
+    )
 
     # Get the replacement stat row for this position (use toupper for safety)
     repl_row <- replacement_stats[

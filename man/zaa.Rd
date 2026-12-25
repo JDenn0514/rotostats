@@ -97,7 +97,10 @@ Rate stats (ERA, WHIP, AVG, and the rest of \code{\link[=rate_stat_formulas]{rat
 two-step volume-weighted treatment: a raw z-score is computed from the
 unweighted mean and SD, then multiplied by the player's volume statistic
 (IP for ERA/WHIP-family; AB for AVG) and re-standardized using the
-population SD of those volume-weighted values within the pool.
+population SD of those volume-weighted values within the pool. A rate stat
+outside \code{\link[=rate_stat_denominators]{rate_stat_denominators()}} is treated this way only when \code{replacement}
+was built with \code{rate_denominators} for it; otherwise it counts as a counting
+stat.
 
 Counting stats (HR, R, RBI, SB, K, W, SV, HLD, QS, SVHD, etc.) use the
 unweighted population mean and SD directly.
