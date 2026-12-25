@@ -109,8 +109,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param rate_denominators Named character vector or `NULL`.  Extends or
 #'   overrides the built-in rate-stat denominator lookup (see
 #'   [rate_stat_denominators()]), e.g. `c(MyStat = "PA")`.  Letter case does not
-#'   matter.  Stored on the result, so [zaa()], [zar()] and [pvm()] weight the
-#'   stat by the same volume column.  [sgp()] and [par()] do not use it.
+#'   matter.  Stored on the result, so [zaa()], [zar()], [pvm()] and [par()]
+#'   weight the stat by the same volume column.  Also passed to [sgp()] when
+#'   `sort_by = "sgp"`; `league_history` then needs a column for the stat and one
+#'   for its volume.
 #' @param league_history A `league_history` object from `league_history()`
 #'   or `NULL`.  Passed to [sgp()] when `sort_by = "sgp"`.  With
 #'   `verbose = TRUE`, also used to warn when the projections' team IP or AB is
@@ -867,7 +869,8 @@ replacement_level <- function(
         projections = sgp_input,
         denominators = sgp_denominators,
         league_history = league_history,
-        league_config = config
+        league_config = config,
+        rate_denominators = rate_denominators
       )
       composite_score <- rep(NA_real_, nrow(projections))
       composite_score[batter_rows] <- sgp_result$total_sgp[batter_rows]
@@ -1321,7 +1324,7 @@ replacement_level <- function(
   attr(result, "cycle_detected") <- cycle_detected
   attr(result, "iterations") <- pass
   attr(result, "delta") <- delta
-  # Read by zaa(), zar() and pvm(). NULL sets no attribute.
+  # Read by zaa(), zar(), pvm() and par(). NULL sets no attribute.
   attr(result, "rate_denominators") <- rate_denominators
 
   assert_replacement_output_contract(result)

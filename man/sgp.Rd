@@ -14,7 +14,8 @@ sgp(
   baseline_era = NULL,
   baseline_whip = NULL,
   baseline_avg = NULL,
-  rate_stat_formulas = NULL
+  rate_stat_formulas = NULL,
+  rate_denominators = NULL
 )
 }
 \arguments{
@@ -81,6 +82,12 @@ have an entry. This is symmetric with \code{\link[=sgp_denominators]{sgp_denomin
 \code{inverse_categories} argument. A scored rate stat with no matching
 registry entry aborts with \code{rotostats_error_unknown_rate_stat_formula};
 a malformed override aborts with \code{rotostats_error_invalid_rate_stat_formula}.}
+
+\item{rate_denominators}{Named character vector or \code{NULL} (the default).
+Volume column of custom or built-in rate stats, e.g. \code{c(MyStat = "PA")}, as
+in \code{\link[=replacement_level]{replacement_level()}}. Letter case does not matter, and names that are
+not scored are ignored. See Custom denominators. \code{\link[=par]{par()}} passes on the ones
+given to \code{\link[=replacement_level]{replacement_level()}}.}
 }
 \value{
 A tibble in the shared layout described in \link{valuation_output}:
@@ -160,6 +167,24 @@ help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 OPS is the sum of two such marginals, OBP weighted by PA and SLG weighted by
 AB. Each is measured against its own pool's average rather than against
 \code{league_history}, whether or not OBP or SLG is also scored.
+}
+
+\subsection{Custom denominators}{
+
+\code{rate_denominators} names the playing-time column behind a stat. It changes
+\code{denominator_col} of a built-in entry, or turns a category without an entry
+into a rate stat with \code{scale = 1} and \code{numerator = rate * volume}, scored on
+the side where \code{league_config} lists it. A custom rate that is a copy of AVG or
+ERA therefore gets the same SGP. Its direction follows the rules below, so a
+lower-is-better custom rate must be in \code{inverse_categories}.
+
+The stat and its volume column must both be in \code{projections} and in
+\code{league_history$team_season}, which supplies the baseline. OPS with any column
+but PA, its usual one, is one rate weighted by that column instead of OBP plus
+SLG.
+
+\code{rate_stat_formulas} wins when both are given: a stat with an entry there is
+computed by that entry, and \code{rate_denominators} only adds the stats it lacks.
 }
 
 \subsection{Category direction}{
