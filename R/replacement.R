@@ -37,6 +37,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   entry (no message emitted).  `pos_eligibility` is pipe-delimited
 #'   (`"C"`, `"1B|3B"`, `"SP|RP"`); commas and slashes are converted to pipes.
 #'   The first entry is the primary position.
+#'   `league` must be `"AL"` or `"NL"`.  Rows with no league (`NA` or blank),
+#'   such as free agents and minor leaguers from
+#'   `get_projections(mlb_only = FALSE)`, are dropped with a
+#'   `rotostats_warning_missing_league` warning, for every `league_type`.
 #'   Optional `player_type` column (`"batter"` / `"pitcher"`, any letter case)
 #'   sets the side of a row; without it, rows eligible at SP, RP or P are
 #'   pitchers.  A batter row ignores its pitching eligibility and a pitcher row
@@ -84,8 +88,12 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param sp_ip_threshold Numeric.  IP cutoff for SP vs. RP inference when
 #'   no `role` column is present (default `100`).
 #' @param normalize_to_season Logical.  If `TRUE`, normalize counting stats
-#'   to full-season baselines (batters 600 PA / 550 AB, SP 200 IP, RP 70 IP).
-#'   Default `FALSE`.
+#'   and playing time to full-season baselines (batters 600 PA, or 550 AB when
+#'   `projections` has no `PA`; SP 200 IP; RP 70 IP).  All counting stats and
+#'   volume columns on a line are scaled by the same factor; rate stats do not
+#'   change.  Batters need an `AB` or `PA` column.  Only `replacement_stats` is
+#'   normalized, not the projections, so the result can't be used with [zaa()],
+#'   [zar()], [pvm()] or [par()].  Default `FALSE`.
 #' @param band_width Integer or `NULL`.  Band half-width K.  Overrides
 #'   `replacement_params$band_width_K` when non-NULL.
 #' @param cliff_threshold Numeric.  Cliff detection threshold (default `1.5`).
@@ -122,6 +130,15 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param verbose Logical.  If `TRUE`, emit diagnostic messages and
 #'   verbose-gated warnings.  Default `FALSE`.
 #'
+#' @section Missing stats:
+#' A replacement line is the average of the players around the roster boundary
+#' (the band).  A player whose value is missing (`NA`, `NaN` or infinite) is left
+#' out of that stat only, and a rate stat is weighted by the playing time of the
+#' players who have the rate.  When nobody in the band has a value, the line is
+#' `NA`.  One `rotostats_warning_missing_stat` warning lists the affected stats
+#' and positions.  Use 0, not `NA`, for a counting stat the player is projected
+#' not to earn, such as a starter's saves.
+#'
 #' @return A named list with elements:
 #'   \describe{
 #'     \item{`replacement_stats`}{data.frame — one row per position (positions
@@ -139,7 +156,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'     \item{`two_way_players`}{Character vector of `player_id`s with PAR > 0
 #'       in both batter and pitcher roles.}
 #'     \item{`pool_diagnostics`}{List with `position_sd_ratio`: named numeric
-#'       vector of within-position SD / global SD per scored category.}
+#'       vector of within-position SD / global SD per scored category.  SP and
+#'       RP each use the pitchers in that role.}
 #'     \item{`method`}{`"boundary_band"`.}
 #'     \item{`params`}{Named list — convergence info, band/cliff settings,
 #'       iteration count, stat_units.}
@@ -392,6 +410,21 @@ replacement_level <- function(
     )
   }
 
+  if (
+    normalize_to_season &&
+      length(batting_cats_upper) > 0L &&
+      !any(c("AB", "PA") %in% names(projections))
+  ) {
+    cli::cli_abort(
+      c(
+        "{.code normalize_to_season = TRUE} needs an {.val AB} or {.val PA} column in {.arg projections}.",
+        "i" = "Batter lines are scaled to a full season by their playing time."
+      ),
+      class = "rotostats_error_missing_column",
+      call = call_env
+    )
+  }
+
   # Step 30: Type check on category columns
   for (cat in cats_upper) {
     if (cat %in% names(projections) && !is.numeric(projections[[cat]])) {
@@ -406,7 +439,30 @@ replacement_level <- function(
     }
   }
 
-  # Step 31: league values
+  # Step 31: league values. Players without a league belong to no AL/NL pool.
+  no_league <- is.na(projections$LEAGUE) |
+    !nzchar(trimws(projections$LEAGUE))
+  if (any(no_league)) {
+    if (all(no_league)) {
+      cli::cli_abort(
+        c(
+          "No player in {.arg projections} has a {.field league}.",
+          "i" = "Set {.field league} to {.val AL} or {.val NL}."
+        ),
+        class = "rotostats_error_empty_league_pool",
+        call = call_env
+      )
+    }
+    cli::cli_warn(
+      c(
+        "Dropped {sum(no_league)} player{?s} with no {.field league} from {.arg projections}.",
+        "i" = "Set {.field league} to {.val AL} or {.val NL} to keep a player, such as a free agent."
+      ),
+      class = "rotostats_warning_missing_league",
+      call = call_env
+    )
+    projections <- projections[!no_league, , drop = FALSE]
+  }
   checkmate::assert_subset(projections$LEAGUE, c("AL", "NL"))
 
   # Step 31b: league_type pool filter
@@ -468,6 +524,19 @@ replacement_level <- function(
   # §5.3  Strip projections attribute for loop
   # -------------------------------------------------------------------------
   stored_projections <- projections
+
+  # From here on a missing stat is always NA, also where it was NaN or infinite.
+  # `stored_projections` keeps the caller's values.
+  stat_cols_in <- intersect(
+    c(stats_required, names(batter_comp_vols), batter_comp_vols,
+      names(pitcher_comp_vols), pitcher_comp_vols, "AB", "PA"),
+    names(projections)
+  )
+  for (col in stat_cols_in) {
+    if (is.numeric(projections[[col]])) {
+      projections[[col]][!is.finite(projections[[col]])] <- NA
+    }
+  }
 
   # -------------------------------------------------------------------------
   # §5.12 League history validation (upfront)
@@ -616,6 +685,21 @@ replacement_level <- function(
     cliff_min_n = params$cliff_min_n
   )
 
+  # What each side's replacement lines report, as compute_replacement_stat_line()
+  # arguments
+  line_args <- list(
+    batter = list(
+      scored_cats = batting_cats_upper,
+      rate_vols = c(batter_rate_vols, batter_comp_vols),
+      aux_cols = c(batter_vol_cols, batter_comp_vols)
+    ),
+    pitcher = list(
+      scored_cats = pitcher_cats_upper,
+      rate_vols = c(pitcher_rate_vols, pitcher_comp_vols),
+      aux_cols = c("IP", pitcher_vol_cols, pitcher_comp_vols)
+    )
+  )
+
   converged <- FALSE
   cycle_detected <- FALSE
   pass <- 1L
@@ -693,6 +777,7 @@ replacement_level <- function(
     # -----------------------------------------------------------------------
     repl_stats_list <- vector("list", length(all_positions))
     cliff_rows_list <- vector("list", length(all_positions))
+    band_rows <- list() # projection rows averaged into each position's line
     names(repl_stats_list) <- all_positions
     names(cliff_rows_list) <- all_positions
 
@@ -777,21 +862,15 @@ replacement_level <- function(
             "ERA" %in% names(projections) &&
             "IP" %in% names(projections)
         ) {
-          with_sw <- projections[B_final, , drop = FALSE]
-          without_sw <- projections[B_final[!sw_in_band], , drop = FALSE]
-          if (nrow(without_sw) > 0 && "IP" %in% names(with_sw)) {
-            ip_sum_w <- sum(with_sw$IP, na.rm = TRUE)
-            ip_sum_wo <- sum(without_sw$IP, na.rm = TRUE)
-            era_w <- if (ip_sum_w > 0) {
-              sum(with_sw$ERA * with_sw$IP, na.rm = TRUE) / ip_sum_w
-            } else {
-              NA
-            }
-            era_wo <- if (ip_sum_wo > 0) {
-              sum(without_sw$ERA * without_sw$IP, na.rm = TRUE) / ip_sum_wo
-            } else {
-              NA
-            }
+          era_of <- function(rows) {
+            compute_replacement_stat_line(
+              projections[rows, , drop = FALSE], "ERA", c(ERA = "IP"),
+              character(0L)
+            )[["ERA"]]
+          }
+          if (!all(sw_in_band)) {
+            era_w <- era_of(B_final)
+            era_wo <- era_of(B_final[!sw_in_band])
             if (!is.na(era_w) && !is.na(era_wo) && abs(era_w - era_wo) > 0.10) {
               cli::cli_inform(
                 "Swingman in {pos} band shifts mean ERA by {round(abs(era_w - era_wo), 3)}."
@@ -802,21 +881,11 @@ replacement_level <- function(
       }
 
       # Compute replacement stat line for B_final
-      band_df <- projections[B_final, , drop = FALSE]
-      repl_line <- compute_replacement_stat_line(
-        band_df = band_df,
-        scored_cats = if (is_pitcher_pos) pitcher_cats_upper else batting_cats_upper,
-        rate_vols = if (is_pitcher_pos) {
-          c(pitcher_rate_vols, pitcher_comp_vols)
-        } else {
-          c(batter_rate_vols, batter_comp_vols)
-        },
-        aux_cols = if (is_pitcher_pos) {
-          c("IP", pitcher_vol_cols, pitcher_comp_vols)
-        } else {
-          c(batter_vol_cols, batter_comp_vols)
-        }
-      )
+      band_rows[[pos]] <- B_final
+      repl_line <- do.call(compute_replacement_stat_line, c(
+        list(band_df = projections[B_final, , drop = FALSE]),
+        line_args[[if (is_pitcher_pos) "pitcher" else "batter"]]
+      ))
 
       n_band <- length(B_final)
 
@@ -1049,23 +1118,16 @@ replacement_level <- function(
   # and scores were computed from. `new_assignments` belong to a pass that was
   # never run, unless the loop converged and the two are the same.
 
-  # -------------------------------------------------------------------------
-  # normalize_to_season
-  # -------------------------------------------------------------------------
-  stat_units <- "raw_projected"
-
-  if (normalize_to_season) {
-    stat_units <- "full_season_normalized"
-    repl_stats_df <- .normalize_repl_stats(
-      repl_stats_df,
-      cats_upper,
-      active_pitcher_pos,
-      rate_cats = c(names(batter_rate_vols), names(pitcher_rate_vols))
-    )
-  }
+  .warn_missing_band_stats(
+    projections = projections,
+    band_rows = band_rows,
+    line_args = line_args,
+    call = call_env
+  )
 
   # -------------------------------------------------------------------------
   # Two-way player computation
+  # Before normalizing: projections and lines must be in the same units.
   # -------------------------------------------------------------------------
   two_way_players <- .compute_two_way_players(
     projections = projections,
@@ -1080,6 +1142,21 @@ replacement_level <- function(
   )
 
   # -------------------------------------------------------------------------
+  # normalize_to_season
+  # -------------------------------------------------------------------------
+  stat_units <- "raw_projected"
+
+  if (normalize_to_season) {
+    stat_units <- "full_season_normalized"
+    repl_stats_df <- .normalize_repl_stats(
+      repl_stats_df,
+      projections = projections,
+      band_rows = band_rows,
+      rate_cats = unlist(lapply(unname(line_args), function(a) names(a$rate_vols)))
+    )
+  }
+
+  # -------------------------------------------------------------------------
   # Pool diagnostics
   # -------------------------------------------------------------------------
   pool_diagnostics <- .compute_pool_diagnostics(
@@ -1088,7 +1165,8 @@ replacement_level <- function(
     cats_upper = cats_upper,
     active_batter_pos = active_batter_pos,
     active_pitcher_pos = active_pitcher_pos,
-    current_assignments = current_assignments
+    current_assignments = current_assignments,
+    role = role
   )
 
   # -------------------------------------------------------------------------
@@ -1591,61 +1669,46 @@ replacement_from_prices <- function(
   invisible(NULL)
 }
 
+# Scale each line to a full season: 200 IP for SP, 70 IP for RP, and 600 PA for
+# batters (550 AB when PA is unavailable).
+#
+# Playing time is the band's mean, read from the projections because a line only
+# carries the volume columns its rate stats need. Every column except the rates
+# is multiplied by the same factor, IP and AB included, so rate x volume stays in
+# the same units as the counting stats. A line without any playing time becomes
+# NA rather than staying in raw units.
+#
+# Args:
+#   repl_stats_df  data.frame, one row per position
+#   projections    data.frame (uppercase column names)
+#   band_rows      list keyed by position: projection rows behind each line
+#   rate_cats      character vector of rate stats on the lines
 #' @noRd
 .normalize_repl_stats <- function(
   repl_stats_df,
-  cats_upper,
-  active_pitcher_pos,
+  projections,
+  band_rows,
   rate_cats
 ) {
-  # Normalize counting stats to full-season baselines
-  # Batters: 600 PA (550 AB when PA unavailable); SP: 200 IP; RP: 70 IP
+  scaled_cols <- setdiff(
+    names(repl_stats_df),
+    c("position", rate_cats, "n_band_players", "cliff_detected")
+  )
   for (i in seq_len(nrow(repl_stats_df))) {
     pos <- repl_stats_df$position[i]
-    is_sp <- pos %in% intersect(active_pitcher_pos, "SP")
-    is_rp <- pos %in% intersect(active_pitcher_pos, "RP")
-
-    if (
-      is_sp &&
-        "IP" %in% names(repl_stats_df) &&
-        !is.na(repl_stats_df$IP[i]) &&
-        repl_stats_df$IP[i] > 0
-    ) {
-      scale <- 200 / repl_stats_df$IP[i]
-      for (cat in intersect(cats_upper, names(repl_stats_df))) {
-        # Don't scale rate stats
-        if (!cat %in% rate_cats) {
-          repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
-        }
-      }
-    } else if (
-      is_rp &&
-        "IP" %in% names(repl_stats_df) &&
-        !is.na(repl_stats_df$IP[i]) &&
-        repl_stats_df$IP[i] > 0
-    ) {
-      scale <- 70 / repl_stats_df$IP[i]
-      for (cat in intersect(cats_upper, names(repl_stats_df))) {
-        if (!cat %in% rate_cats) {
-          repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
-        }
-      }
-    } else if (!is_sp && !is_rp) {
-      # Batter: scale to 550 AB if AB available, else use PA-based scaling
-      if (
-        "AB" %in%
-          names(repl_stats_df) &&
-          !is.na(repl_stats_df$AB[i]) &&
-          repl_stats_df$AB[i] > 0
-      ) {
-        scale <- 550 / repl_stats_df$AB[i]
-        for (cat in intersect(cats_upper, names(repl_stats_df))) {
-          if (!cat %in% rate_cats) {
-            repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
-          }
-        }
-      }
-    }
+    full_season <- switch(
+      pos,
+      SP = c(IP = 200),
+      RP = c(IP = 70),
+      c(PA = 600, AB = 550)
+    )
+    full_season <- full_season[names(full_season) %in% names(projections)]
+    played <- vapply(names(full_season), function(col) {
+      mean(projections[[col]][band_rows[[pos]]], na.rm = TRUE)
+    }, numeric(1L))
+    factors <- (full_season / played)[!is.na(played) & played > 0]
+    repl_stats_df[i, scaled_cols] <- repl_stats_df[i, scaled_cols] *
+      c(factors, NA_real_)[[1L]]
   }
   repl_stats_df
 }
@@ -1720,7 +1783,8 @@ replacement_from_prices <- function(
   cats_upper,
   active_batter_pos,
   active_pitcher_pos,
-  current_assignments
+  current_assignments,
+  role
 ) {
   # position_sd_ratio: per-category ratio of within-position SD to global SD
   positions <- c(active_batter_pos, active_pitcher_pos)
@@ -1731,7 +1795,7 @@ replacement_from_prices <- function(
   for (pos in positions) {
     is_pitcher_pos <- pos %in% c("SP", "RP")
     if (is_pitcher_pos) {
-      pos_mask <- .is_pitcher_row(projections)
+      pos_mask <- role %in% pos
     } else {
       pos_mask <- current_assignments %in% pos
     }

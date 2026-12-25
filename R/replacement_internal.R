@@ -899,6 +899,9 @@ detect_cliff <- function(
 # compute_replacement_stat_line()
 # Compute the replacement stat line for band players at a single position.
 # Counting stats: simple mean.  Rate stats: weighted by their volume column.
+# Each stat uses the players who have it (for a rate: the rate and its volume);
+# it is NA when nobody in the band does. Gives no warning, because
+# reassign_positions() calls it many times; see .warn_missing_band_stats().
 #
 # Args:
 #   band_df      data.frame — rows for band players (projections subset)
@@ -925,21 +928,80 @@ compute_replacement_stat_line <- function(
     }
     vol_col <- unname(rate_vols[cat])
     if (!is.na(vol_col) && vol_col %in% names(band_df)) {
-      vol_sum <- sum(band_df[[vol_col]], na.rm = TRUE)
+      vol <- band_df[[vol_col]]
+      vol[is.na(band_df[[cat]])] <- NA
+      vol_sum <- sum(vol, na.rm = TRUE)
       if (vol_sum > 0) {
-        out[cat] <- sum(band_df[[cat]] * band_df[[vol_col]], na.rm = TRUE) /
-          vol_sum
+        out[cat] <- sum(band_df[[cat]] * vol, na.rm = TRUE) / vol_sum
       }
     } else {
-      out[cat] <- mean(band_df[[cat]], na.rm = FALSE)
+      out[cat] <- mean(band_df[[cat]], na.rm = TRUE)
     }
   }
 
   for (col in setdiff(intersect(aux_cols, names(band_df)), stat_cols)) {
-    out[col] <- mean(band_df[[col]], na.rm = FALSE)
+    out[col] <- mean(band_df[[col]], na.rm = TRUE)
   }
 
+  out[is.nan(out)] <- NA_real_ # nobody has the stat
   out
+}
+
+# ---------------------------------------------------------------------------
+
+# .warn_missing_band_stats()
+# Warn once about stats missing for players averaged into the replacement lines.
+# A rate stat of a player without playing time is not missing, and a missing
+# volume is reported under its own name only.
+#
+# Args:
+#   projections  data.frame (uppercase column names)
+#   band_rows    list keyed by position: projection rows behind each line
+#   line_args    list keyed by side ("batter", "pitcher") of the
+#                compute_replacement_stat_line() arguments
+#   call         environment the warning is reported from
+
+#' @noRd
+.warn_missing_band_stats <- function(projections, band_rows, line_args, call) {
+  gaps <- list() # stat -> "1 of 7 at RP", ...
+  for (pos in names(band_rows)) {
+    args <- line_args[[if (pos %in% PITCHER_POSITIONS) "pitcher" else "batter"]]
+    if (length(args$scored_cats) == 0L) {
+      next
+    }
+    band <- projections[band_rows[[pos]], , drop = FALSE]
+    stats <- unique(c(args$scored_cats, names(args$rate_vols), args$aux_cols))
+    for (stat in intersect(stats, names(band))) {
+      no_stat <- is.na(band[[stat]])
+      vol_col <- unname(args$rate_vols[stat])
+      if (!is.na(vol_col) && vol_col %in% names(band)) {
+        no_stat <- no_stat & !is.na(band[[vol_col]]) & band[[vol_col]] > 0
+      }
+      if (any(no_stat)) {
+        gaps[[stat]] <- c(
+          gaps[[stat]],
+          sprintf("%d of %d at %s", sum(no_stat), length(no_stat), pos)
+        )
+      }
+    }
+  }
+  if (length(gaps) == 0L) {
+    return(invisible())
+  }
+  lines <- sprintf(
+    "{.val %s}: %s", names(gaps),
+    vapply(gaps, paste, character(1L), collapse = ", ")
+  )
+  cli::cli_warn(
+    c(
+      "Some players around replacement level are missing a stat.",
+      stats::setNames(lines, rep("*", length(lines))),
+      "i" = "Replacement lines skip them. A line is NA where nobody has the stat.",
+      "i" = "Use 0 instead of NA if the player is projected for none."
+    ),
+    class = "rotostats_warning_missing_stat",
+    call = call
+  )
 }
 
 # ---------------------------------------------------------------------------
