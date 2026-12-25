@@ -44,25 +44,45 @@ Default K = 3 (band of 7 players). Override via `band_width` or `replacement_par
 spanning more than 25% of the rostered pool at any position. Relevant for thin AL-only pools
 (e.g., 12-team AL SS with only 12 rostered players).
 
-**Cliff detection:** If a statistical discontinuity (cliff) is detected within the band, the
-band is truncated at `j−1` below the boundary (where `j` is the position of the cliff within
-the lower half of the band). The cliff metric is returned in output for diagnostic purposes.
+**Cliff detection:** A cliff is a large gap in one stat between players in the lower half of
+the band (the players below the boundary). The stat is HR for batters and ERA for pitchers, or
+the first category on that side when those are not scored. With the lower half sorted best to
+worst on that stat, `cliff_location` `j` is the place of the first player below the gap. The
+players from `j` down are left out and the `j−1` better ones are kept. For lower-is-better
+stats, "better" means lower. `cliff_magnitude` is the size of the gap in units of the stat, for
+every method. When several gaps qualify, the one nearest the best value is used. The cliff
+metric is returned in output for diagnostic purposes.
 
-Cliff detection is only applied when the lower half of the band contains ≥ `cliff_min_n`
-players (default 4). For thin pools where fewer players are available, the full band is used
-and `cliff_detected = FALSE` is reported. Cliff detection applies only to the lower half of
-the band; a talent gap above the boundary means rostered players above it are genuinely
-better than the boundary player, which is expected and correct.
+The band is ranked by overall value, not by the cliff stat, so players are kept or dropped by
+their value in the stat rather than by their rank. A player missing the stat is ignored by
+detection and stays in the band.
 
-The cliff detection method is controlled by `cliff_method`:
+**When detection runs:** only when at least `cliff_min_n` (default 4) players in the lower half
+have the stat. Otherwise the full band is used and `cliff_detected = FALSE` is reported. The
+lower half holds at most `K_eff = min(K, floor(n_rostered_pos / 4))` players, so:
 
-- `"mad"` (default): MAD over the full 2K+1 band via `stats::mad()`. Cliff triggers when
-  `gap >= cliff_threshold × mad(band_values) × 1.4826`. No dependencies; robust to up to
-  50% outliers in the band. `cliff_threshold` default 1.5.
+- With the default K = 3 detection never runs.
+- With `cliff_min_n = 4` it needs K ≥ 4 and at least 16 rostered players at the position. A
+  one-slot position in a 12-team league (K_eff ≤ 3) never qualifies; OF, SP and RP usually do.
+- Lowering `cliff_min_n` also enables it, but judges a cliff on fewer players.
+
+A talent gap within the upper half means rostered players there are genuinely better than the
+boundary player, which is expected and correct, so it is never reported.
+
+The cliff detection method is controlled by `cliff_method`. `band_values` are the non-missing
+values of the full band of up to 2K+1 players. No method reports a cliff when they are all equal.
+
+- `"mad"` (default): `gap >= cliff_threshold × stats::mad(band_values)`. `stats::mad()` already
+  includes the 1.4826 factor, so it is not applied again. No dependencies; robust to up to 50%
+  outliers in the band. `cliff_threshold` default 1.5. When the MAD is 0 (over half the band is
+  tied) there is no scale to judge a gap by, and no cliff is reported.
 - `"fisher_jenks"`: `classInt::classIntervals(band_values, n=2, style="fisher")`.
   Scale-agnostic; works identically for high-variance (ERA) and low-variance (SV) stats.
-  Cliff confirmed when the split falls at or below the boundary player position, verified
-  by comparing within-group variance before and after the split. Adds `classInt` dependency.
+  Cliff confirmed when the split falls at or below the boundary player: the boundary player is
+  in the better group and at least one lower-half player is in the worse one. The gap is
+  measured from the next better player, who is the boundary player when the whole lower half is
+  dropped (`j = 1`). There is no minimum gap size, so this method reports cliffs often. Adds
+  `classInt` dependency.
 - `"gap_ratio"`: `cliff_stat = gap_between_adjacent / range(band_values)`. Non-parametric;
   no dependencies. Cliff threshold is `cliff_gap_ratio_threshold` (default 0.375, range
   0.35–0.40; requires calibration). Exposed as `cliff_gap_ratio_threshold` in return
@@ -740,14 +760,14 @@ per `calibration_min_n` when the genuine-$1 pool is too thin.
 **1. Band width is disproportionately wide for thin AL-only pools.**
 With K = 3, a 12-team AL SS pool (12 rostered players) has a band of 7 — 58% of the entire
 positive pool. The dynamic K cap (`K_eff = min(K, floor(n_rostered_pos / 4))`) limits this
-to at most 25% of the pool. Cliff detection is additionally skipped when the lower half has
-fewer than `cliff_min_n` players, ensuring the band mean is not corrupted by a genuine talent
-gap it cannot detect. Monitor year-over-year variance of SS/C replacement stats; if they are
+to at most 25% of the pool. It also leaves too few players for cliff detection at these
+positions (see threat 2). Monitor year-over-year variance of SS/C replacement stats; if they are
 unstable, reducing K via `band_width` is the corrective lever.
 
 **2. Cliff detection disabled for thin lower bands.**
 When the lower half of the band has fewer than `cliff_min_n` players, cliff detection is
-skipped and the full band is used. This is the correct tradeoff — a genuine talent cliff at a
+skipped and the full band is used. With the defaults (K = 3, `cliff_min_n = 4`) that is every
+position. This is the correct tradeoff — a genuine talent cliff at a
 thin position is effectively undetectable without more data. The residual risk is that the
 band mean includes a player clearly below a real talent gap, modestly understating replacement
 level. Validate by checking that replacement stat lines at C and SS are directionally
@@ -856,5 +876,6 @@ between projected dollar values and actual prices, RMSE, and $1-pool bias. Speci
   Steamer/ZiPS IP projections via `mixtools::normalmixEM()`
 - `sp_rp_split_default = c(SP=0.60, RP=0.40)`: re-derive from `historical_rosters.csv` actual
   SP/RP slot compositions in Moonlight Graham
-- `cliff_threshold = 1.5`: re-derive after fixing cliff detection σ estimation (now uses MAD)
+- `cliff_threshold = 1.5`: re-derive with K ≥ 4, where cliff detection runs. It is in units of
+  `stats::mad()`, scaled once; values tuned before that fix were about 1.48 times stricter
 - `calibration_min_n = 15`: raise to 20 unless calibration sweep shows meaningful degradation

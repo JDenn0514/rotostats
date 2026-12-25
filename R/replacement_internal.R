@@ -742,11 +742,14 @@ compute_band_indices <- function(n_rostered_pos, pool_size, K) {
 #   n_rostered   integer, players rostered at the position
 #   K            integer, requested band half-width
 #   cliff_vals   numeric, the stat used for cliff detection, one per projection
-#                row; NULL when there is none
+#                row, signed so that higher is better; NULL when there is none
 #   cliff_args   list of the remaining detect_cliff() arguments
 #
 # Returns: list(rows, cliff, full_rows): row indices in the band, the
 # detect_cliff() result, and the band before truncation
+#
+# Players are ranked by `score`, not by the cliff stat, so the players below the
+# cliff are found by their value. Players without a value stay in the band.
 
 #' @noRd
 boundary_band <- function(rows, score, n_rostered, K, cliff_vals, cliff_args) {
@@ -755,15 +758,17 @@ boundary_band <- function(rows, score, n_rostered, K, cliff_vals, cliff_args) {
   upper <- sorted[band$band_upper]
   lower <- sorted[band$band_lower]
 
+  lower_vals <- as.numeric(cliff_vals[lower])
   cliff <- do.call(detect_cliff, c(
     list(
-      B_lower_values = as.numeric(cliff_vals[lower]),
+      B_lower_values = lower_vals,
       band_all_values = as.numeric(cliff_vals[c(upper, lower)])
     ),
     cliff_args
   ))
-  kept <- if (cliff$cliff_detected && !is.na(cliff$cliff_location)) {
-    lower[seq_len(cliff$cliff_location - 1L)]
+  kept <- if (cliff$cliff_detected) {
+    first_below <- sort(lower_vals, decreasing = TRUE)[cliff$cliff_location]
+    lower[is.na(lower_vals) | lower_vals > first_below]
   } else {
     lower
   }
@@ -773,17 +778,28 @@ boundary_band <- function(rows, score, n_rostered, K, cliff_vals, cliff_args) {
 # ---------------------------------------------------------------------------
 
 # detect_cliff()
-# Apply cliff detection to the lower half of the band for a single stat.
+# Look for a cliff (a large gap between neighbouring values) in the lower half
+# of the band for a single stat. Missing values are ignored, and nothing is
+# reported when fewer than `cliff_min_n` values are left in the lower half.
 #
 # Args:
-#   B_lower_values            numeric vector — stat values for lower-half band players
-#   band_all_values           numeric vector — stat values for entire band (for MAD)
+#   B_lower_values            numeric vector, stat values of the players below the
+#                             boundary; higher must be better
+#   band_all_values           numeric vector, stat values of the entire band: the
+#                             upper half ending with the boundary player, then
+#                             `B_lower_values`
 #   cliff_method              character scalar
-#   cliff_threshold           numeric — MAD threshold multiplier
-#   cliff_gap_ratio_threshold numeric — gap_ratio threshold
-#   cliff_min_n               integer — minimum players to run detection
+#   cliff_threshold           numeric, "mad": smallest gap that counts, in MADs
+#                             (stats::mad(), which already includes 1.4826)
+#   cliff_gap_ratio_threshold numeric, "gap_ratio": smallest gap that counts, as
+#                             a share of the band's range
+#   cliff_min_n               integer, minimum values below the boundary
 #
 # Returns: list(cliff_detected, cliff_location, cliff_magnitude)
+#   cliff_location   with the lower half sorted best to worst, the place of the
+#                    first player below the cliff; the better ones are kept.
+#                    When several gaps count, the one nearest the best value.
+#   cliff_magnitude  size of the gap there, in units of the stat
 
 #' @noRd
 detect_cliff <- function(
@@ -794,39 +810,23 @@ detect_cliff <- function(
   cliff_gap_ratio_threshold,
   cliff_min_n
 ) {
-  n_lower <- length(B_lower_values)
+  no_cliff <- list(
+    cliff_detected = FALSE,
+    cliff_location = NA_integer_,
+    cliff_magnitude = NA_real_
+  )
 
-  if (n_lower < cliff_min_n) {
-    return(list(
-      cliff_detected = FALSE,
-      cliff_location = NA_integer_,
-      cliff_magnitude = NA_real_
-    ))
+  n_upper <- length(band_all_values) - length(B_lower_values)
+  upper <- band_all_values[seq_len(n_upper)]
+  upper <- upper[!is.na(upper)]
+  lower <- sort(B_lower_values, decreasing = TRUE) # drops missing values
+  band <- c(upper, lower)
+
+  if (length(lower) < max(cliff_min_n, 1L) || diff(range(band)) == 0) {
+    return(no_cliff)
   }
 
-  if (cliff_method == "mad") {
-    mad_val <- stats::mad(band_all_values, constant = 1.4826)
-    sorted_l <- sort(B_lower_values)
-    gaps <- diff(sorted_l)
-    threshold_gap <- cliff_threshold * mad_val * 1.4826
-    cliff_pos <- which(gaps >= threshold_gap)
-
-    if (length(cliff_pos) > 0L) {
-      j <- min(cliff_pos)
-      cliff_magnitude <- gaps[j]
-      return(list(
-        cliff_detected = TRUE,
-        cliff_location = j,
-        cliff_magnitude = cliff_magnitude
-      ))
-    } else {
-      return(list(
-        cliff_detected = FALSE,
-        cliff_location = NA_integer_,
-        cliff_magnitude = NA_real_
-      ))
-    }
-  } else if (cliff_method == "fisher_jenks") {
+  if (cliff_method == "fisher_jenks") {
     if (!requireNamespace("classInt", quietly = TRUE)) {
       cli::cli_abort(
         c(
@@ -835,63 +835,39 @@ detect_cliff <- function(
         )
       )
     }
-    breaks <- classInt::classIntervals(
-      band_all_values,
-      n = 2,
-      style = "fisher"
-    )$brks
-    split_point <- breaks[2]
-    # boundary player is the last element of band_upper (index length(band_all_values) - n_lower)
-    boundary_idx <- length(band_all_values) - n_lower
-    b_val <- if (boundary_idx > 0L) {
-      band_all_values[boundary_idx]
-    } else {
-      band_all_values[1L]
+    # classInt warns when there are only two distinct values
+    split_point <- suppressWarnings(
+      classInt::classIntervals(band, n = 2, style = "fisher")
+    )$brks[2]
+    # The boundary player, or the next better one who has a value
+    boundary <- if (length(upper) > 0L) upper[length(upper)] else lower[1L]
+    if (boundary < split_point || all(lower > split_point)) {
+      return(no_cliff)
     }
-    cliff_detected <- split_point <= b_val
-    sorted_l <- sort(B_lower_values)
-    return(list(
-      cliff_detected = cliff_detected,
-      cliff_location = if (cliff_detected) {
-        as.integer(which.min(abs(sorted_l - split_point)))
-      } else {
-        NA_integer_
-      },
-      cliff_magnitude = if (cliff_detected) {
-        as.numeric(split_point)
-      } else {
-        NA_real_
-      }
-    ))
+    location <- which(lower < split_point)[1L]
+    magnitude <- c(boundary, lower)[location] - lower[location]
   } else {
-    # "gap_ratio"
-    sorted_l <- sort(B_lower_values)
-    gaps <- abs(diff(sorted_l))
-    range_val <- diff(range(B_lower_values))
-    if (range_val == 0) {
-      return(list(
-        cliff_detected = FALSE,
-        cliff_location = NA_integer_,
-        cliff_magnitude = NA_real_
-      ))
-    }
-    gap_ratios <- gaps / range_val
-    cliff_pos <- which(gap_ratios >= cliff_gap_ratio_threshold)
-    if (length(cliff_pos) > 0L) {
-      j <- min(cliff_pos)
-      return(list(
-        cliff_detected = TRUE,
-        cliff_location = j,
-        cliff_magnitude = gaps[j]
-      ))
+    gaps <- -diff(lower)
+    min_gap <- if (cliff_method == "mad") {
+      # A MAD of 0 (over half the band tied) gives no scale to judge a gap by
+      mad_val <- stats::mad(band)
+      if (mad_val > 0) cliff_threshold * mad_val else Inf
     } else {
-      return(list(
-        cliff_detected = FALSE,
-        cliff_location = NA_integer_,
-        cliff_magnitude = NA_real_
-      ))
+      cliff_gap_ratio_threshold * diff(range(band))
     }
+    j <- which(gaps > 0 & gaps >= min_gap)[1L]
+    if (is.na(j)) {
+      return(no_cliff)
+    }
+    location <- j + 1L
+    magnitude <- gaps[j]
   }
+
+  list(
+    cliff_detected = TRUE,
+    cliff_location = as.integer(location),
+    cliff_magnitude = magnitude
+  )
 }
 
 # ---------------------------------------------------------------------------
