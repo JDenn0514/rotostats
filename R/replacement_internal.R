@@ -8,18 +8,20 @@
 # ---------------------------------------------------------------------------
 # Pitcher-eligibility regex
 #
-# Matches a POS_ELIGIBILITY string whose pipe-separated tokens include any of
+# Matches a POS_ELIGIBILITY string whose tokens include any of
 # `SP`, `RP`, or a bare `P` (the get_projections() fallback for FanGraphs
-# pitchers, which return no position field). Anchored with `(^|\|)` / `(\||$)`
+# pitchers, which return no position field). Tokens may be separated by the
+# canonical "|" or by "," or "/", so input that has not been through
+# .normalize_eligibility() is read the same way. Anchored on the delimiters
 # so batter tokens containing the letter "P" (e.g. a hypothetical "1P") do not
 # match, and so substrings like "SPA" / "XP" are not false positives.
 #
-# Use this instead of open-coding `grepl("(SP|RP)", ...)` anywhere pitcher
-# eligibility is tested against POS_ELIGIBILITY in replacement_level().
+# To tell batter rows from pitcher rows use .player_side() or .is_pitcher_row()
+# (R/player-rows.R), which read `player_type` first; this only tests eligibility.
 # ---------------------------------------------------------------------------
 
 #' @noRd
-PITCHER_ELIG_REGEX <- "(^|\\|)(SP|RP|P)(\\||$)"
+PITCHER_ELIG_REGEX <- "(^|[|,/])\\s*(SP|RP|P)\\s*([|,/]|$)"
 
 # ---------------------------------------------------------------------------
 # §7.1  Mandated shared helpers
@@ -595,44 +597,44 @@ assert_replacement_output_contract <- function(result) {
 #
 # Returns: list(role = character vector, swingman_flag = logical vector)
 #   Vectors are length nrow(projections); non-pitchers get role = NA and
-#   swingman_flag = FALSE.
+#   swingman_flag = FALSE. Without an IP column no one is a swingman and
+#   pitchers without an SP or RP token are "RP", as for a missing IP value.
 
 #' @noRd
 infer_pitcher_roles <- function(projections, sp_ip_threshold) {
-  # Pitcher detection accepts SP, RP, or bare P (the get_projections()
-  # fallback when FanGraphs returns no position for pitcher rows).
-  is_pitcher <- grepl(
-    PITCHER_ELIG_REGEX,
-    projections$POS_ELIGIBILITY,
-    ignore.case = FALSE
-  )
+  is_pitcher <- .is_pitcher_row(projections)
+  ip <- .column_ci(projections, "IP")
+  if (is.null(ip)) {
+    ip <- rep(NA_real_, nrow(projections))
+  }
 
   # Swingman flag: computed from IP for every identified pitcher row, BEFORE
   # role assignment (per spec §5.2).
   swingman_flag <- is_pitcher &
-    !is.na(projections$IP) &
-    projections$IP >= 80 &
-    projections$IP <= 120
+    !is.na(ip) &
+    ip >= 80 &
+    ip <= 120
 
   if ("ROLE" %in% names(projections)) {
-    # Caller provided explicit ROLE column — honor it unchanged.
-    role <- projections$ROLE
+    # Caller provided explicit ROLE column — honor it for pitcher rows.
+    role <- as.character(projections$ROLE)
+    role[!is_pitcher] <- NA_character_
   } else {
     # Token-aware classification:
     #   - Explicit "SP" anywhere in the eligibility list  -> "SP"
     #   - Explicit "RP" anywhere in the eligibility list  -> "RP" (unless SP
     #     was already matched; SP wins for hybrid "SP|RP" tokens)
-    #   - Bare "P" (no explicit SP/RP token) -> infer from IP vs. threshold
-    has_sp <- grepl("(^|\\|)SP(\\||$)", projections$POS_ELIGIBILITY)
-    has_rp <- grepl("(^|\\|)RP(\\||$)", projections$POS_ELIGIBILITY)
+    #   - No explicit SP/RP token (e.g. bare "P") -> infer from IP vs. threshold
+    elig <- .normalize_eligibility(.column_ci(projections, "POS_ELIGIBILITY"))
+    has_sp <- grepl("(^|\\|)SP(\\||$)", elig)
+    has_rp <- grepl("(^|\\|)RP(\\||$)", elig)
     has_bare_p <- is_pitcher & !has_sp & !has_rp
 
     role <- rep(NA_character_, length(is_pitcher))
     role[is_pitcher & has_sp] <- "SP"
     role[is_pitcher & !has_sp & has_rp] <- "RP"
     role[has_bare_p] <- ifelse(
-      !is.na(projections$IP[has_bare_p]) &
-        projections$IP[has_bare_p] >= sp_ip_threshold,
+      !is.na(ip[has_bare_p]) & ip[has_bare_p] >= sp_ip_threshold,
       "SP",
       "RP"
     )
@@ -1157,9 +1159,8 @@ kde_trough <- function(x) {
 
 #' Split a projections data frame into batter and pitcher subsets
 #'
-#' @param df A data frame of projections.  Must contain either a
-#'   `player_type` column (values `"batter"`, `"pitcher"`, `"two_way"`) or a
-#'   `pos_eligibility` column matched against [PITCHER_ELIG_REGEX].
+#' @param df A data frame of projections with a `player_type` or
+#'   `pos_eligibility` column, read by `.player_side()`.
 #'
 #' @return A named list with elements `batter` and `pitcher`, each a subset
 #'   of `df`.  Two-way players (when identified via `player_type`) appear in
@@ -1169,15 +1170,7 @@ kde_trough <- function(x) {
 .partition_projections_by_side <- function(df) {
   stopifnot(is.data.frame(df))
 
-  if ("player_type" %in% names(df)) {
-    pt <- df$player_type
-    bat_idx <- which(pt %in% c("batter", "two_way"))
-    pit_idx <- which(pt %in% c("pitcher", "two_way"))
-  } else if ("pos_eligibility" %in% names(df)) {
-    is_pit <- grepl(PITCHER_ELIG_REGEX, df$pos_eligibility)
-    bat_idx <- which(!is_pit)
-    pit_idx <- which(is_pit)
-  } else {
+  if (!any(c("PLAYER_TYPE", "POS_ELIGIBILITY") %in% toupper(names(df)))) {
     cli::cli_abort(
       c(
         "Cannot partition projections by side.",
@@ -1187,8 +1180,9 @@ kde_trough <- function(x) {
       class = "rotostats_error_missing_column"
     )
   }
+  side <- .player_side(df)
   list(
-    batter  = df[bat_idx, , drop = FALSE],
-    pitcher = df[pit_idx, , drop = FALSE]
+    batter  = df[side %in% c("batter", "two_way"), , drop = FALSE],
+    pitcher = df[side %in% c("pitcher", "two_way"), , drop = FALSE]
   )
 }

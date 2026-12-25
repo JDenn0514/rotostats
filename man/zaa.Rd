@@ -18,7 +18,12 @@ zaa(
 \arguments{
 \item{stats}{A data frame of full-season projected or actual statistics.
 Must include all \code{config$categories} columns and, when ERA, WHIP, or AVG
-are scored, \code{IP} and \code{AB} as full-season totals. Superseded by
+are scored, \code{IP} and \code{AB} as full-season totals. Optional \code{player_type}
+(\code{"batter"} / \code{"pitcher"}) sets the side of each row; without it, rows
+whose \code{pos_eligibility} includes SP, RP or P are pitchers. Each row is
+scored on one side, at its first eligible position there: a single
+\code{"two_way"} row with pitching eligibility is scored as a pitcher, so give
+two-way players one row per side. Superseded by
 \code{attr(replacement, "projections")} when \code{replacement} is supplied.}
 
 \item{config}{A \code{league_config} object from \code{\link[=league_config]{league_config()}}. Superseded by
