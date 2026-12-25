@@ -21,7 +21,9 @@ par(
 and \code{attr(., "config")} as non-NULL attributes.  Objects from
 \code{\link{replacement_from_prices}} are incompatible (their
 \code{projections} attribute is \code{NULL}) and will abort with
-\code{rotostats_error_missing_replacement_attrs}.}
+\code{rotostats_error_missing_replacement_attrs}.  Must be built from raw
+projections: \code{normalize_to_season = TRUE} objects abort with
+\code{rotostats_error_stat_units_mismatch}.}
 
 \item{denominators}{A named numeric vector of SGP denominators produced by
 \code{\link{sgp_denominators}}.  Names must match scored categories.
@@ -29,7 +31,8 @@ Must carry \code{attr(., "rate_conversion")}.}
 
 \item{include_raw}{Logical scalar.  Default \code{FALSE}.  When \code{TRUE},
 include \code{sgp_[CAT]} and \code{total_sgp} columns (raw SGP before
-replacement subtraction) in the output.}
+replacement subtraction) in the output.  They cover only the side the row is
+valued on.}
 
 \item{boundary_threshold}{Numeric scalar.  Default \code{1.0}.  Emit
 \code{rotostats_warning_band_check} when the median \code{total_par} of
@@ -45,11 +48,11 @@ standings places).  Do not adjust to silence the warning.}
 \code{\link{sgp}} call.  Currently only \code{"projection_pool"} is
 implemented.}
 
-\item{baseline}{Named numeric vector or \code{NULL} (default).  Per-category
-baseline overrides for rate stat conversion.  Entry names must be from
-\code{c("era", "whip", "avg")}.  Entries are unpacked by name and forwarded
-to \code{\link{sgp}} as \code{baseline_era}, \code{baseline_whip}, and
-\code{baseline_avg}.}
+\item{baseline}{Named numeric vector, named list, or \code{NULL} (default).
+Baseline overrides for any of \code{era}, \code{whip} and \code{avg},
+forwarded to \code{\link{sgp}} as \code{baseline_era},
+\code{baseline_whip} and \code{baseline_avg}.  \code{sgp()} uses them only
+when \code{rate_conversion = "fixed_baseline"}.}
 
 \item{league_history}{A \code{league_history} S3 object (see
 \code{\link{league_history}}) or a duck-typed list with a
@@ -82,14 +85,14 @@ Compute Points Above Replacement (PAR) in SGP units
 \code{par()} runs a strict linear 13-step algorithm:
 \enumerate{
 \item Validate that \code{replacement} carries non-NULL \code{projections} and
-\code{config} attributes (abort otherwise).
+\code{config} attributes and raw projected statistics (abort otherwise).
 \item Extract remaining attributes: \code{position_assignments},
 \code{replacement$replacement_stats}, and band parameters.
-\item Unpack the \code{baseline} list into named overrides for ERA, WHIP, AVG.
-\item Call \code{sgp()} on the full player projection pool to produce
-\code{sgp_[CAT]} for every player.
-\item Build a combined projection frame (players + replacement rows), call
-\code{sgp()} on it, and extract the replacement-row SGP values.
+\item Unpack \code{baseline} into named overrides for ERA, WHIP, AVG.
+\item Append the replacement rows to the player projections.
+\item Call \code{sgp()} once on the combined frame, with the replacement rows
+left out of the rate-stat pools, and split the result into player and
+replacement SGP.
 \item Validate that player SGP categories match replacement SGP categories.
 \item Construct a position x category replacement SGP lookup data frame.
 \item Map each player to their replacement SGP row via
@@ -98,8 +101,9 @@ Compute Points Above Replacement (PAR) in SGP units
 \item Compute \code{total_par = rowSums(par_[CAT], na.rm = TRUE)} so mixed
 batter/pitcher pools (where batters have NA for pitcher-only categories
 and vice versa) sum correctly rather than producing NA.
-\item Band calibration check: median \code{total_par} of the +/-K band around
-the roster boundary must be within \code{boundary_threshold} of 0.
+\item Band calibration check: for batters and for pitchers, the median
+\code{total_par} of the +/-K band around the roster boundary must be
+within \code{boundary_threshold} of 0.
 \item Assemble the output data frame (optionally prepend raw SGP columns).
 \item Attach output attributes.
 }
@@ -110,10 +114,14 @@ the roster boundary must be within \code{boundary_threshold} of 0.
 \code{par()} is a thin anchoring layer on top of \code{\link[=sgp]{sgp()}}.  All rate-stat
 conversion logic (ERA/WHIP blended-pool formulas, AVG sign flip, IP/AB
 weighting) lives entirely inside \code{sgp()}.  \code{par()} does not
-duplicate any of that logic: it calls \code{sgp()} twice -- once on the
-full player pool and once on a combined frame (players + replacement rows)
-so the pool constants are shared -- and then subtracts position-specific
-replacement SGP from each player's SGP.
+duplicate any of that logic.  Players and replacement lines are scored in the
+same \code{sgp()} call, against pool constants taken from the players alone,
+so a player whose line equals the replacement line has a PAR of 0 in every
+category.
+
+\code{sgp()} scores a \code{"two_way"} row on both sides, but \code{par()}
+values each row on the side of its assigned position only.  The raw
+\code{sgp_[CAT]} and \code{total_sgp} columns cover that side too.
 }
 
 \subsection{Replacement band check}{
@@ -121,8 +129,9 @@ replacement SGP from each player's SGP.
 After computing \code{total_par}, \code{par()} checks that the median
 \code{total_par} of the +/-K players around the roster boundary (where K is
 \code{replacement$params$band_width}) is within \code{boundary_threshold}
-SGP points of zero.  A non-zero median indicates that the replacement level
-is mis-calibrated: positive means replacement players look above-average
+SGP points of zero.  Batters and pitchers are checked separately, and
+positions with too few players to reach the band are skipped.  A non-zero
+median indicates that the replacement level is mis-calibrated: positive means replacement players look above-average
 (threshold too conservative), negative means they look below-average
 (threshold too aggressive).  The warning emits the observed median and
 direction.  Do not adjust \code{boundary_threshold} to silence this warning;
@@ -135,14 +144,15 @@ instead, fix the upstream \code{\link{replacement_level}} call.
 \subsection{rotostats_warning_band_check}{
 The median \code{total_par} of the +/-K players around the roster boundary
 exceeds \code{boundary_threshold} in absolute value.  The warning message
-reports the observed median and the direction of the mis-calibration.  Fix
+reports the side (batters or pitchers), the observed median and the
+direction of the mis-calibration.  Fix
 the upstream \code{\link{replacement_level}} call by tuning \code{n_teams}
 and roster slot counts in \code{\link{league_config}}; do not adjust
 \code{boundary_threshold} to silence this warning.
 }
 
 \code{par()} also propagates any warnings emitted by the internal
-\code{\link{sgp}} calls (e.g.,
+\code{\link{sgp}} call (e.g.,
 \code{rotostats_warning_missing_category_column},
 \code{rotostats_warning_zero_playing_time}).
 }
