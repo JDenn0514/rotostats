@@ -105,21 +105,34 @@ NON_RATE_DENOMINATOR_ENTRIES <- c("SVHD", "QS")
 #' Default parameters for replacement_level()
 #'
 #' @description
-#' Named list of all numeric constants used by `replacement_level()`.
+#' Named list of the numeric constants used by `replacement_level()`.
 #' Override specific entries via `replacement_params = list(band_width_K = 2L)`.
 #'
-#' @format A named list with ten elements: `band_width_K` (integer, default
-#'   3L, band half-width K), `cliff_threshold` (numeric, default 1.5, MAD
-#'   threshold multiplier), `cliff_min_n` (integer, default 4L, minimum lower
-#'   band players for cliff detection), `sp_ip_threshold` (numeric, default
-#'   100, IP cutoff for SP vs. RP inference), `sp_rp_split_default` (named
-#'   numeric, default c(SP=0.60, RP=0.40)), `ip_ab_divergence_tol` (numeric,
-#'   default 0.15, fractional IP/AB divergence tolerance),
-#'   `calibration_min_n` (integer, default 15L, minimum dollar-one pool
-#'   size), `convergence_eps` (numeric, default 0.01, SGP convergence
-#'   tolerance), `convergence_max_iter` (integer, default 25L, max passes),
-#'   `cycle_history_window` (integer, default 5L, rolling assignment-hash
-#'   history window depth for higher-order cycle detection).
+#' @format A named list with nine elements.  Those marked with an argument name
+#'   can also be set by that argument of `replacement_level()`, which wins when
+#'   both are given.
+#'   \describe{
+#'     \item{`band_width_K`}{Integer, default 3L.  Band half-width K
+#'       (`band_width`).}
+#'     \item{`cliff_threshold`}{Numeric, default 1.5.  Smallest gap that counts
+#'       as a cliff with `cliff_method = "mad"`, in MADs (`cliff_threshold`).}
+#'     \item{`cliff_min_n`}{Integer, default 4L.  Fewest players below the
+#'       boundary for cliff detection to run.}
+#'     \item{`sp_ip_threshold`}{Numeric, default 100.  IP cutoff for SP vs. RP
+#'       inference (`sp_ip_threshold`).}
+#'     \item{`sp_rp_split_default`}{Named numeric, default
+#'       `c(SP = 0.60, RP = 0.40)`; must add up to 1.  Splits `pitcher_slots`
+#'       when the league gives a single number.}
+#'     \item{`ip_ab_divergence_tol`}{Numeric, default 0.15.  How far, as a
+#'       fraction, projected team IP or AB may be from `league_history` before
+#'       `verbose = TRUE` warns about it.}
+#'     \item{`convergence_eps`}{Numeric, default 0.01.  Convergence tolerance
+#'       (`tol`).}
+#'     \item{`convergence_max_iter`}{Integer, default 25L.  Maximum passes
+#'       (`max_iter`).}
+#'     \item{`cycle_history_window`}{Integer from 2 to 50, default 5L.  How many
+#'       passes back repeated position assignments are looked for.}
+#'   }
 #'
 #' @seealso `replacement_level()`, `rate_stat_denominators()`
 #'
@@ -131,11 +144,99 @@ default_replacement_params <- list(
   sp_ip_threshold = 100,
   sp_rp_split_default = c(SP = 0.60, RP = 0.40),
   ip_ab_divergence_tol = 0.15,
-  calibration_min_n = 15L,
   convergence_eps = 0.01,
   convergence_max_iter = 25L,
   cycle_history_window = 5L
 )
+
+# replacement_level() arguments that set an entry of default_replacement_params
+#' @noRd
+REPLACEMENT_PARAM_ARGS <- c(
+  band_width_K = "band_width",
+  cliff_threshold = "cliff_threshold",
+  sp_ip_threshold = "sp_ip_threshold",
+  convergence_max_iter = "max_iter",
+  convergence_eps = "tol"
+)
+
+# Defaults with the caller's `replacement_params` and the top-level arguments
+# applied, in that order.
+#
+# Args:
+#   replacement_params  named list from the caller
+#   given               list keyed by argument name; NULL for an argument that
+#                       was not given
+#   call                environment errors are reported from
+#
+# Returns: list with the entries of default_replacement_params, all valid
+#' @noRd
+.resolve_replacement_params <- function(replacement_params, given, call) {
+  checkmate::assert_list(replacement_params)
+  entries <- names(replacement_params)
+  if (is.null(entries)) {
+    entries <- rep("", length(replacement_params))
+  }
+  known <- names(default_replacement_params)
+  unknown <- setdiff(entries, known)
+  if (length(unknown) > 0L || anyDuplicated(entries)) {
+    problem <- if (length(unknown) == 0L) {
+      "Repeated: {.val {unique(entries[duplicated(entries)])}}."
+    } else if ("" %in% unknown) {
+      "Every entry needs a name."
+    } else {
+      "Unknown: {.val {unknown}}."
+    }
+    cli::cli_abort(
+      c(
+        "{.arg replacement_params} must be a list of named {.fn replacement_level} parameters.",
+        "x" = problem,
+        "i" = "Available: {.val {known}}."
+      ),
+      class = "rotostats_error_invalid_parameter",
+      call = call
+    )
+  }
+
+  params <- default_replacement_params
+  params[entries] <- replacement_params
+  labels <- stats::setNames(paste0("replacement_params$", known), known)
+  for (entry in names(REPLACEMENT_PARAM_ARGS)) {
+    arg <- REPLACEMENT_PARAM_ARGS[[entry]]
+    if (!is.null(given[[arg]])) {
+      params[[entry]] <- given[[arg]]
+      labels[[entry]] <- arg
+    }
+  }
+
+  check <- function(entry, assertion, ...) {
+    assertion(params[[entry]], ..., .var.name = labels[[entry]])
+  }
+  check("band_width_K", checkmate::assert_int, lower = 1L)
+  check("cliff_threshold", checkmate::assert_number, lower = 0)
+  check("cliff_min_n", checkmate::assert_int, lower = 1L)
+  check("sp_ip_threshold", checkmate::assert_number, lower = 0, finite = TRUE)
+  check("ip_ab_divergence_tol", checkmate::assert_number, lower = 0)
+  check("convergence_eps", checkmate::assert_number, lower = 0)
+  check("convergence_max_iter", checkmate::assert_int, lower = 1L)
+  check("cycle_history_window", checkmate::assert_int, lower = 2L, upper = 50L)
+
+  split <- params$sp_rp_split_default
+  check(
+    "sp_rp_split_default", checkmate::assert_numeric,
+    lower = 0, upper = 1, any.missing = FALSE, len = 2L
+  )
+  if (!setequal(names(split), c("SP", "RP")) || abs(sum(split) - 1) > 1e-8) {
+    cli::cli_abort(
+      c(
+        "{.code replacement_params$sp_rp_split_default} must give the {.val SP} and {.val RP} shares, adding up to 1.",
+        "i" = "For example {.code c(SP = 0.7, RP = 0.3)}."
+      ),
+      class = "rotostats_error_invalid_parameter",
+      call = call
+    )
+  }
+  params
+}
 
 # ---------------------------------------------------------------------------
 # Exported function: rate_stat_denominators()
