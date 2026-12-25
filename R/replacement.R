@@ -37,7 +37,9 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   entry (no message emitted).  `pos_eligibility` is pipe-delimited
 #'   (`"C"`, `"1B|3B"`, `"SP|RP"`); the first entry is the primary position.
 #'   Optional `role` column (`"SP"` / `"RP"`) overrides IP-based inference.
-#' @param config A `league_config` object from `league_config()`.
+#' @param config A `league_config` object from `league_config()`.  Categories in
+#'   its `inverse_categories` (else [inverse_categories()]) count as
+#'   lower-is-better when players are ranked and assigned positions.
 #' @param sort_by Character scalar.  `"zscore"` (default) — composite z-score
 #'   across projected stats; or `"sgp"` — total SGP from `sgp()`.  When
 #'   `sort_by = "sgp"`, `sgp_denominators` is required.
@@ -311,6 +313,7 @@ replacement_level <- function(
   # Determine required columns
   batting_cats_upper <- toupper(config$batting_categories)
   pitcher_cats_upper <- toupper(config$pitcher_categories)
+  inverse_cats <- .effective_inverse_categories(config)
   cats_upper         <- c(batting_cats_upper, pitcher_cats_upper)
 
   # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
@@ -569,7 +572,7 @@ replacement_level <- function(
         batting_cats_upper,
         K,
         order_col_h,
-        is_pitcher = FALSE
+        inverse_cats = inverse_cats
       )
       z_pitchers <- compute_pool_zscores(
         projections[pitcher_rows_idx, , drop = FALSE],
@@ -577,7 +580,7 @@ replacement_level <- function(
         pitcher_cats_upper,
         K,
         order_col_p,
-        is_pitcher = TRUE
+        inverse_cats = inverse_cats
       )
 
       # Assign composite scores back (length = all players)
@@ -927,7 +930,9 @@ replacement_level <- function(
             if (nrow(repl_row) == 0L) {
               return(-Inf)
             }
-            compute_par_at_pos(player_row, repl_row, batting_cats_upper)
+            compute_par_at_pos(
+              player_row, repl_row, batting_cats_upper, inverse_cats
+            )
           },
           numeric(1L)
         )
@@ -1047,7 +1052,8 @@ replacement_level <- function(
     current_assignments = new_assignments,
     batting_cats_upper = batting_cats_upper,
     pitcher_cats_upper = pitcher_cats_upper,
-    role = role
+    role = role,
+    inverse_cats = inverse_cats
   )
 
   # -------------------------------------------------------------------------
@@ -1626,7 +1632,8 @@ replacement_from_prices <- function(
   current_assignments,
   batting_cats_upper,
   pitcher_cats_upper,
-  role
+  role,
+  inverse_cats
 ) {
   # Two-way players: those with PAR > 0 in both batter and pitcher roles. They
   # appear either as one batter row plus one pitcher row with the same ID, or as
@@ -1636,7 +1643,9 @@ replacement_from_prices <- function(
     if (nrow(repl_row) == 0L) {
       return(0)
     }
-    compute_par_at_pos(projections[i, , drop = FALSE], repl_row, cats)
+    compute_par_at_pos(
+      projections[i, , drop = FALSE], repl_row, cats, inverse_cats
+    )
   }
 
   ids <- as.character(projections$PLAYER_ID)

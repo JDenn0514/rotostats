@@ -64,9 +64,10 @@
 #'   other side are `NA`, and `total_zar` skips `NA`s.
 #'
 #' @section Sign convention:
-#' ERA, WHIP, and all [inverse_categories()] are negated (inherited via
-#' [zaa()]): a positive z-score means a positive standings contribution. Column
-#' names do not encode direction; consumers must respect this convention.
+#' Lower-is-better categories, rate or counting, are negated as in [zaa()]: the
+#' config's `inverse_categories` when declared, else [inverse_categories()]. A
+#' positive value always means a positive standings contribution. Column names do
+#' not encode direction; consumers must respect this convention.
 #'
 #' @section Rate-stat volume weighting:
 #' Replacement-band z-scores for ERA/WHIP-family stats use the band-average
@@ -201,6 +202,7 @@ zar <- function(
   batting_categories <- config$batting_categories
   pitcher_categories <- config$pitcher_categories
   categories <- config$categories
+  inverse_cats <- .effective_inverse_categories(config)
 
   # Identify which positions are in replacement_stats
   repl_positions <- unique(replacement_stats$position)
@@ -281,9 +283,15 @@ zar <- function(
         next
       }
 
+      z_raw_repl <- (repl_c - dist_entry$mean) / dist_entry$sd
+      if (cat_upper %in% inverse_cats) {
+        # Lower is better: negate, matching zaa()
+        z_raw_repl <- -z_raw_repl
+      }
+
       vol_col <- unname(side_rate_vols[cat_upper])
       if (!is.na(vol_col)) {
-        # ---- Rate stat: volume-weight; negate when lower is better ----
+        # ---- Rate stat: volume-weight ----
         repl_vol_col <- names(repl_row)[toupper(names(repl_row)) == vol_col]
         if (length(repl_vol_col) == 0L) {
           # Volume absent for this position row — propagate NA
@@ -292,10 +300,6 @@ zar <- function(
         }
         repl_vol <- repl_row[[repl_vol_col[1L]]]
 
-        z_raw_repl <- (repl_c - dist_entry$mean) / dist_entry$sd
-        if (cat_upper %in% INVERSE_CATEGORIES) {
-          z_raw_repl <- -z_raw_repl
-        }
         z_vol_repl <- z_raw_repl * repl_vol
 
         if (
@@ -309,7 +313,7 @@ zar <- function(
         }
       } else {
         # ---- Counting stat: unweighted z-score ----
-        repl_z_vec[cat] <- (repl_c - dist_entry$mean) / dist_entry$sd
+        repl_z_vec[cat] <- z_raw_repl
       }
     }
 

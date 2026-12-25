@@ -26,16 +26,17 @@
 #' for rotisserie baseball projection data. The anchor is the position mean:
 #' a player at the position mean gets `total_zaa = 0`.
 #'
-#' Rate stats (ERA, WHIP, and all `INVERSE_CATEGORIES`, plus AVG) receive a
+#' Rate stats (ERA, WHIP, AVG, and the rest of [rate_stat_formulas()]) receive a
 #' two-step volume-weighted treatment: a raw z-score is computed from the
 #' unweighted mean and SD, then multiplied by the player's volume statistic
 #' (IP for ERA/WHIP-family; AB for AVG) and re-standardized using the
-#' population SD of those volume-weighted values within the pool. ERA and
-#' WHIP z-scores are negated so that positive z = positive standings
-#' contribution.
+#' population SD of those volume-weighted values within the pool.
 #'
 #' Counting stats (HR, R, RBI, SB, K, W, SV, HLD, QS, SVHD, etc.) use the
 #' unweighted population mean and SD directly.
+#'
+#' Lower-is-better categories are negated so that positive z = positive
+#' standings contribution (see Sign convention).
 #'
 #' @param stats A data frame of full-season projected or actual statistics.
 #'   Must include all `config$categories` columns and, when ERA, WHIP, or AVG
@@ -84,10 +85,11 @@
 #'   }
 #'
 #' @section Sign convention:
-#' ERA, WHIP, and all [inverse_categories()] are negated: a positive z-score
-#' means a positive contribution to standings. AVG and all counting stats are
-#' NOT negated. Column names do not encode direction; consumers must respect this
-#' convention.
+#' Lower-is-better categories, rate or counting, are negated: a positive z-score
+#' always means a positive contribution to standings. They are the config's
+#' `inverse_categories` when declared in [league_config()] (which replaces the
+#' default list), else [inverse_categories()]. Column names do not encode
+#' direction; consumers must respect this convention.
 #'
 #' @section Pool definition:
 #' When `replacement` is supplied, only players in
@@ -528,6 +530,8 @@ zaa <- function(
   # Same shape as zaa_col_names so we can index by category index.
   zaa_col_by_cat <- stats::setNames(zaa_col_names, categories)
 
+  inverse_cats <- .effective_inverse_categories(working_config)
+
   # Get unique pool labels
   unique_pools <- unique(pool_labels)
 
@@ -559,6 +563,7 @@ zaa <- function(
       # Volume column for rate stats; NA for counting stats.
       denom_col_upper <- unname(rate_vols[[side_key]][cat_upper_i])
       cat_values <- pool_data[[col_name]]
+      is_inverse <- cat_upper_i %in% inverse_cats
 
       if (!is.na(denom_col_upper)) {
         # ------------------------------------------------------------------
@@ -571,7 +576,7 @@ zaa <- function(
         if (isTRUE(sd_c == 0) || is.na(sd_c)) {
           z_raw <- rep(0, n_pool)
         } else {
-          if (cat_upper_i %in% INVERSE_CATEGORIES) {
+          if (is_inverse) {
             # Lower is better: negate so positive z = positive standings
             z_raw <- -(cat_values - mean_c) / sd_c
           } else {
@@ -643,7 +648,9 @@ zaa <- function(
           # All identical (e.g., all zeros): z-score = 0
           zaa_matrix[pool_rows, zaa_col] <- 0
         } else {
-          zaa_matrix[pool_rows, zaa_col] <- (cat_values - mean_c) / sd_c
+          z <- (cat_values - mean_c) / sd_c
+          # Lower is better: negate so positive z = positive standings
+          zaa_matrix[pool_rows, zaa_col] <- if (is_inverse) -z else z
         }
 
         # sd_vol intentionally absent for counting stats
