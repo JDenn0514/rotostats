@@ -45,9 +45,9 @@ make_repl <- function(projections, config,
 #
 # Accepts a flat `categories` vector for backwards-compatible call sites and
 # partitions it into the new batting_categories / pitcher_categories split
-# required by league_config(). If a side ends up empty, supplies a placeholder
-# canonical category so league_config() accepts the call (the fixture only
-# exercises the populated side).
+# required by league_config(). If a side with slots ends up empty, supplies a
+# placeholder canonical category (the fixture only exercises the populated
+# side). A side without slots must score no categories, so it stays empty.
 # ---------------------------------------------------------------------------
 make_zaa_cfg <- function(categories,
                           n_teams       = 12L,
@@ -57,11 +57,10 @@ make_zaa_cfg <- function(categories,
   batting <- intersect(categories, .zaa_batting_cats)
   pitcher <- intersect(categories, .zaa_pitcher_cats)
 
-  # Placeholder fill-ins for batter-only or pitcher-only fixtures. The
-  # placeholder ensures league_config() accepts the call; the fixture only
-  # exercises the populated side.
-  if (length(batting) == 0L) batting <- "HR"
-  if (length(pitcher) == 0L) pitcher <- "K"
+  # Placeholder fill-ins for fixtures that only exercise one side but have
+  # slots on both.
+  if (length(batting) == 0L && sum(roster_slots) > 0) batting <- "HR"
+  if (length(pitcher) == 0L && sum(pitcher_slots) > 0) pitcher <- "K"
 
   league_config(
     n_teams            = n_teams,

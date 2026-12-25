@@ -20,57 +20,66 @@ league_config(
 \arguments{
 \item{n_teams}{Positive integer. Number of teams in the league. Default 12.}
 
-\item{roster_slots}{Named integer vector of batter roster slots by position.
-Combo slots (UTIL, MI, CI) should be included — they count toward league
-depth for pool sizing even though they have no independent replacement
-pool. Positions with zero slots may be omitted.}
+\item{roster_slots}{Named integer vector of batter roster slots by position:
+\code{C}, \verb{1B}, \verb{2B}, \verb{3B}, \code{SS}, \code{OF}, \code{DH}, and the combo slots \code{UTIL}, \code{MI},
+\code{CI}. Each name may appear once. Include the combo slots: the players who
+fill them are rostered and priced. They do not count toward pool sizes,
+because each player is valued at a position of their own, so at least one
+other slot is needed unless no batting categories are scored. Positions
+with zero slots may be omitted.}
 
 \item{pitcher_slots}{Either a single integer (total pitcher slots per team;
 SP/RP split inferred downstream) or a named integer vector with names
-from \code{c("SP", "RP")}. Default \code{9L}.}
+from \code{c("SP", "RP")}. The total must be at least 1 unless no pitcher
+categories are scored. Default \code{9L}.}
 
 \item{batting_categories}{Character vector of scored batting categories.
 Normalized to uppercase. Required. Validates against
 \code{CANONICAL_BATTING_CATEGORIES}; categories belonging to the canonical
-pitcher list emit \code{rotostats_warning_category_side_mismatch}.}
+pitcher list emit \code{rotostats_warning_category_side_mismatch}. May be
+\code{character(0)} if the league scores only pitching; see \code{\link[=dollar_values]{dollar_values()}}
+for how such a league is priced. No category may be listed twice, on one
+side or across both.}
 
 \item{pitcher_categories}{Character vector of scored pitcher categories.
 Normalized to uppercase. Required. Validates against
 \code{CANONICAL_PITCHER_CATEGORIES}; categories belonging to the canonical
-batting list emit \code{rotostats_warning_category_side_mismatch}.}
+batting list emit \code{rotostats_warning_category_side_mismatch}. May be
+\code{character(0)} if the league scores only batting.}
 
 \item{inverse_categories}{Optional character vector of scoring category
 names where a lower value is better (lower-is-better categories, e.g.,
 ERA, WHIP, FIP). Normalized to uppercase at construction. Every element
-must appear in \code{categories}; unknown names abort with
-\code{rotostats_error_invalid_inverse_categories}. \code{NULL} (default) means no
-league-level override; \code{\link[=sgp_denominators]{sgp_denominators()}} and future consumers fall
-through to the package lookup (\code{\link[=inverse_categories]{inverse_categories()}}). Pass
-\code{character(0)} is not valid; use \code{NULL} for "no override".}
+must be a scored category; unknown names abort with
+\code{rotostats_error_invalid_inverse_categories}. A declared set replaces the
+default list (\code{\link[=inverse_categories]{inverse_categories()}}) in \code{\link[=sgp_denominators]{sgp_denominators()}}, \code{\link[=sgp]{sgp()}},
+\code{\link[=par]{par()}}, \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}}, and \code{\link[=replacement_level]{replacement_level()}}, so include
+every lower-is-better category the league scores, e.g.
+\code{c("ERA", "WHIP", "L")}. \code{NULL} (default) uses the default list.
+\code{character(0)} is not valid.}
 
 \item{league_type}{One of \code{"mixed"}, \code{"AL"}, \code{"NL"}. Default \code{"mixed"}.
-Controls DH eligibility and downstream player-pool filtering: \code{"AL"} /
-\code{"NL"} cause \code{\link[=replacement_level]{replacement_level()}} to drop rows where
-\code{projections$LEAGUE} does not match before computing the replacement
-pool. \code{"NL"} additionally drops \code{DH} from \code{roster_slots} with a warning
-if present. \code{"mixed"} keeps both leagues.}
+Controls downstream player-pool filtering: \code{"AL"} / \code{"NL"} cause
+\code{\link[=replacement_level]{replacement_level()}} to drop rows where \code{projections$LEAGUE} does not
+match before computing the replacement pool. \code{"mixed"} keeps both leagues.
+A \code{DH} slot is allowed in every league type.}
 
 \item{budget}{Positive integer. Per-team auction budget in dollars.
 Default \code{260L}.}
 
 \item{budget_split}{Numeric in \verb{(0, 1)}. Fraction of the total league
-budget devoted to batters. Default \code{0.60}. Calibrate from spending
-history with \code{calibrate_budget_split()}.}
+budget devoted to batters. Default \code{0.60}.}
 
 \item{keeper}{Controls keeper handling in \code{\link[=dollar_values]{dollar_values()}}. \code{FALSE}
 (default) = redraft; \code{TRUE} = keeper league with
 \code{method = "salary_adjust"} and \code{salary_col = "salary"}; or a named list
 with
 \describe{
-\item{\code{is_keeper}}{\code{TRUE}. Required.}
+\item{\code{is_keeper}}{\code{TRUE}, or \code{FALSE} for a redraft league, in which
+case the other fields are ignored. Required.}
 \item{\code{method}}{\code{"salary_adjust"} reprices the players still up for
 auction, see \code{\link[=adjust_keeper_inflation]{adjust_keeper_inflation()}}; \code{"none"} only marks the
-keepers. Required.}
+keepers. Required when \code{is_keeper = TRUE}.}
 \item{\code{salary_col}}{Column of the \code{keepers} table that holds contract
 salaries. Default \code{"salary"}.}
 \item{\code{keeper_col}}{Optional name of a yes/no keeper flag. Not used by

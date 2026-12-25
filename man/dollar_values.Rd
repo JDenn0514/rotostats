@@ -41,8 +41,8 @@ then
 price attributed to the category, in proportion to the player's
 positive value in it. They sum to the price, except that a $1 player
 with no positive category gets 0 in each. \code{NA} for categories of the
-other side. These are attributions, not the price of buying a
-category.}
+other side, and in every category for a side that scores none. These
+are attributions, not the price of buying a category.}
 }
 With \code{pivot = TRUE} the identity columns are followed by \code{method},
 \code{dollars}, and \verb{dollars_<CAT>}, ordered by method and then by row.
@@ -68,6 +68,10 @@ below replacement cost exactly $1. Rows outside the league's roster spots
 Hitters receive \code{config$budget_split} of the money. \code{\link[=pvm]{pvm()}} is the
 exception: its category weights already state each side's share, so hitters
 receive the sum of the batting weights in \code{attr(valuation, "cat_pct")}.
+
+In a league that scores no categories on one side, that side's rostered rows
+cost $1 each and the other side gets the rest of the money, whatever
+\code{budget_split} or \code{\link[=pvm]{pvm()}}'s weights say.
 
 A two-way player has a batter row and a pitcher row, each priced on its own
 side.

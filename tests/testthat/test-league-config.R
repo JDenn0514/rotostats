@@ -136,19 +136,12 @@ test_that("league_type must be one of mixed / AL / NL", {
                class = "rotostats_error_invalid_league_type")
 })
 
-test_that("DH in roster_slots with league_type = NL warns and drops DH", {
+test_that("DH retained for every league type, without a warning", {
   roster_with_dh <- c(basic_roster, DH = 1L)
-  expect_warning(
-    cfg <- make_cfg(league_type = "NL", roster_slots = roster_with_dh),
-    class = "rotostats_warning_dh_dropped_nl"
-  )
-  expect_false("DH" %in% names(cfg$roster_slots))
-})
-
-test_that("DH retained for mixed and AL leagues", {
-  roster_with_dh <- c(basic_roster, DH = 1L)
-  for (lt in c("mixed", "AL")) {
-    cfg <- make_cfg(league_type = lt, roster_slots = roster_with_dh)
+  for (lt in c("mixed", "AL", "NL")) {
+    expect_no_warning(
+      cfg <- make_cfg(league_type = lt, roster_slots = roster_with_dh)
+    )
     expect_true("DH" %in% names(cfg$roster_slots),
                 info = paste("league_type =", lt))
   }
@@ -413,20 +406,13 @@ test_that("pool_sizes() excludes UTIL, MI, CI combo slots", {
   expect_equal(ps$batters, 12L * (1 + 1 + 1 + 1 + 1 + 5))
 })
 
-test_that("pool_sizes() includes DH for AL leagues", {
+test_that("pool_sizes() includes DH for AL and NL leagues", {
   roster_with_dh <- c(basic_roster, DH = 1L)
-  cfg <- make_cfg(league_type = "AL", roster_slots = roster_with_dh)
-  ps  <- pool_sizes(cfg)
-  expect_equal(ps$batters, 12L * (1 + 1 + 1 + 1 + 1 + 5 + 1))
-})
-
-test_that("pool_sizes() excludes DH for NL (dropped at construction)", {
-  roster_with_dh <- c(basic_roster, DH = 1L)
-  cfg <- suppressWarnings(
-    make_cfg(league_type = "NL", roster_slots = roster_with_dh)
-  )
-  ps <- pool_sizes(cfg)
-  expect_equal(ps$batters, 12L * (1 + 1 + 1 + 1 + 1 + 5))
+  for (lt in c("AL", "NL")) {
+    cfg <- make_cfg(league_type = lt, roster_slots = roster_with_dh)
+    ps  <- pool_sizes(cfg)
+    expect_equal(ps$batters, 12L * (1 + 1 + 1 + 1 + 1 + 5 + 1))
+  }
 })
 
 test_that("pool_sizes() handles single-integer pitcher_slots", {
