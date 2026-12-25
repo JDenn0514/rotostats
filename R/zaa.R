@@ -40,7 +40,12 @@
 #'
 #' @param stats A data frame of full-season projected or actual statistics.
 #'   Must include all `config$categories` columns and, when ERA, WHIP, or AVG
-#'   are scored, `IP` and `AB` as full-season totals. Superseded by
+#'   are scored, `IP` and `AB` as full-season totals. Optional `player_type`
+#'   (`"batter"` / `"pitcher"`) sets the side of each row; without it, rows
+#'   whose `pos_eligibility` includes SP, RP or P are pitchers. Each row is
+#'   scored on one side, at its first eligible position there: a single
+#'   `"two_way"` row with pitching eligibility is scored as a pitcher, so give
+#'   two-way players one row per side. Superseded by
 #'   `attr(replacement, "projections")` when `replacement` is supplied.
 #' @param config A `league_config` object from [league_config()]. Superseded by
 #'   `attr(replacement, "config")` when `replacement` is supplied.
@@ -379,26 +384,16 @@ zaa <- function(
     working_stats <- working_stats[keep, , drop = FALSE]
     row_pools <- row_pools[keep]
   } else {
-    # No replacement: use pos_eligibility (first position only)
-    pos_col <- if ("pos_eligibility" %in% tolower(names(working_stats))) {
-      names(working_stats)[tolower(names(working_stats)) == "pos_eligibility"][
-        1
-      ]
+    # No replacement: use the first position on the row's own side
+    pos_col <- .column_ci(working_stats, "POS_ELIGIBILITY")
+    is_pitcher <- .is_pitcher_row(working_stats) %in% TRUE
+    row_pools <- if (!is.null(pos_col)) {
+      own <- .side_eligibility(.normalize_eligibility(pos_col), is_pitcher)
+      sub("[|].*", "", own)
     } else {
-      NULL
+      # No positions: one pool per side
+      ifelse(is_pitcher, "ALL_PITCHERS", "ALL")
     }
-
-    if (!is.null(pos_col)) {
-      first_pos <- vapply(
-        strsplit(as.character(working_stats[[pos_col]]), "[|/]"),
-        function(x) trimws(x[1]),
-        character(1)
-      )
-    } else {
-      # Fall back: all players unlabeled — treated as combined pool
-      first_pos <- rep("ALL", nrow(working_stats))
-    }
-    row_pools <- first_pos
   }
 
   n_players <- nrow(working_stats)

@@ -18,7 +18,7 @@ replacement_from_prices(
 \arguments{
 \item{prices}{A data frame of historical auction results.  Required columns:
 \code{year}, \code{player_name}, \code{price}, \code{pos_eligibility} (pipe-delimited,
-e.g., \code{"1B|3B"}).  Optional: \code{player_id}, \code{is_keeper} (logical).
+e.g., \code{"1B|3B"}; commas and slashes are converted).  Optional: \code{player_id}, \code{is_keeper} (logical).
 When \code{player_id} is absent, matching falls back to Unicode-normalized
 name matching.}
 

@@ -39,8 +39,15 @@ Required columns: \code{player_id}, \code{player_name}, \code{pos_eligibility},
 Pitcher rows require \code{IP}; batter rows require \code{AB} when \code{AVG}, \code{OBP}, or
 \code{SLG} is a scored category.  Column names are normalized to uppercase at
 entry (no message emitted).  \code{pos_eligibility} is pipe-delimited
-(\code{"C"}, \code{"1B|3B"}, \code{"SP|RP"}); the first entry is the primary position.
-Optional \code{role} column (\code{"SP"} / \code{"RP"}) overrides IP-based inference.}
+(\code{"C"}, \code{"1B|3B"}, \code{"SP|RP"}); commas and slashes are converted to pipes.
+The first entry is the primary position.
+Optional \code{player_type} column (\code{"batter"} / \code{"pitcher"}, any letter case)
+sets the side of a row; without it, rows eligible at SP, RP or P are
+pitchers.  A batter row ignores its pitching eligibility and a pitcher row
+its batting eligibility.  A single \code{"two_way"} row is valued as a pitcher
+when it has pitching eligibility; use one row per side to value both.
+Optional \code{role} column (\code{"SP"} / \code{"RP"}) overrides IP-based inference
+for pitcher rows.}
 
 \item{config}{A \code{league_config} object from \code{league_config()}.  Categories in
 its \code{inverse_categories} (else \code{\link[=inverse_categories]{inverse_categories()}}) count as

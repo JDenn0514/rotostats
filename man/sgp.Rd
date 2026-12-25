@@ -22,7 +22,12 @@ sgp(
 column for each scored category in \code{names(denominators)}, plus \code{IP} (for
 ERA/WHIP pool construction) and \code{AB} (for AVG pool construction) when
 those rate stats are scored. Column names are normalized to uppercase at
-entry; no message is emitted for the normalization.}
+entry; no message is emitted for the normalization.
+Optional \code{player_type} (\code{"batter"}, \code{"pitcher"} or \code{"two_way"}, any letter
+case) sets the side each row is scored on; \code{"two_way"} rows are scored on
+both. Without it, rows whose \code{pos_eligibility} includes SP, RP or P are
+pitchers and other rows batters. With neither, every row is scored in
+every category.}
 
 \item{denominators}{An \code{sgp_denominators} S3 object produced by
 \code{\link[=sgp_denominators]{sgp_denominators()}}. The scored categories are \code{names(denominators)}.

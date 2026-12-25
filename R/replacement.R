@@ -35,8 +35,15 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   Pitcher rows require `IP`; batter rows require `AB` when `AVG`, `OBP`, or
 #'   `SLG` is a scored category.  Column names are normalized to uppercase at
 #'   entry (no message emitted).  `pos_eligibility` is pipe-delimited
-#'   (`"C"`, `"1B|3B"`, `"SP|RP"`); the first entry is the primary position.
-#'   Optional `role` column (`"SP"` / `"RP"`) overrides IP-based inference.
+#'   (`"C"`, `"1B|3B"`, `"SP|RP"`); commas and slashes are converted to pipes.
+#'   The first entry is the primary position.
+#'   Optional `player_type` column (`"batter"` / `"pitcher"`, any letter case)
+#'   sets the side of a row; without it, rows eligible at SP, RP or P are
+#'   pitchers.  A batter row ignores its pitching eligibility and a pitcher row
+#'   its batting eligibility.  A single `"two_way"` row is valued as a pitcher
+#'   when it has pitching eligibility; use one row per side to value both.
+#'   Optional `role` column (`"SP"` / `"RP"`) overrides IP-based inference
+#'   for pitcher rows.
 #' @param config A `league_config` object from `league_config()`.  Categories in
 #'   its `inverse_categories` (else [inverse_categories()]) count as
 #'   lower-is-better when players are ranked and assigned positions.
@@ -310,6 +317,12 @@ replacement_level <- function(
     names(rate_denominators) <- toupper(names(rate_denominators))
   }
 
+  if ("POS_ELIGIBILITY" %in% names(projections)) {
+    projections$POS_ELIGIBILITY <- .normalize_eligibility(
+      projections$POS_ELIGIBILITY
+    )
+  }
+
   # Determine required columns
   batting_cats_upper <- toupper(config$batting_categories)
   pitcher_cats_upper <- toupper(config$pitcher_categories)
@@ -432,6 +445,7 @@ replacement_level <- function(
   # -------------------------------------------------------------------------
   role_info <- infer_pitcher_roles(projections, sp_ip_threshold)
   role <- role_info$role
+  is_pitcher <- .is_pitcher_row(projections)
   swingman_flag <- role_info$swingman_flag
 
   # -------------------------------------------------------------------------
@@ -484,7 +498,8 @@ replacement_level <- function(
   for (pos in active_batter_pos) {
     n_rostered <- config$n_teams * config$roster_slots[pos]
     pool_players <- sum(
-      grepl(paste0("(^|\\|)", pos, "(\\||$)"), projections$POS_ELIGIBILITY)
+      !is_pitcher &
+        grepl(paste0("(^|\\|)", pos, "(\\||$)"), projections$POS_ELIGIBILITY)
     )
     if (pool_players < n_rostered) {
       cli::cli_abort(
@@ -511,7 +526,7 @@ replacement_level <- function(
   # get_projections() fallback for FanGraphs pitchers) is propagated as
   # a valid position label rather than the literal "P".
   primary_pos <- vapply(
-    projections$POS_ELIGIBILITY,
+    .side_eligibility(projections$POS_ELIGIBILITY, is_pitcher),
     resolve_seed_pos,
     character(1L),
     active_batter_pos = active_batter_pos,
@@ -529,7 +544,7 @@ replacement_level <- function(
   } else {
     stats::setNames(
       .assigned_positions(
-        position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+        position_assignments, projections$PLAYER_ID, is_pitcher
       ),
       projections$PLAYER_ID
     )
@@ -556,9 +571,9 @@ replacement_level <- function(
     batter_rows <- which(
       projections$LEAGUE %in%
         c("AL", "NL") &
-        !grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY)
+        !is_pitcher
     )
-    pitcher_rows_idx <- which(grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY))
+    pitcher_rows_idx <- which(is_pitcher)
 
     # Compute composite z-scores for batters and pitchers
     # Only recompute on pass 1 or when sort_by = "zscore"
@@ -590,9 +605,12 @@ replacement_level <- function(
     }
 
     if (pass >= 2L && sort_by == "sgp") {
-      # Step F: Call sgp() internally to get total_sgp
+      # Step F: Call sgp() internally to get total_sgp. Each row is ranked on
+      # one side only, so a "two_way" row must not be scored on both.
+      sgp_input <- projections
+      sgp_input$PLAYER_TYPE <- ifelse(is_pitcher, "pitcher", "batter")
       sgp_result <- sgp(
-        projections = projections,
+        projections = sgp_input,
         denominators = sgp_denominators,
         league_history = league_history,
         league_config = config
@@ -619,7 +637,7 @@ replacement_level <- function(
       if (is_pitcher_pos) {
         # Pitchers assigned to SP or RP based on role (role set by
         # infer_pitcher_roles() — bare "P" was already classified to SP/RP).
-        pos_mask <- grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY) &
+        pos_mask <- is_pitcher &
           !is.na(role) &
           role == pos
       } else {
@@ -906,7 +924,7 @@ replacement_level <- function(
     if (multi_pos == "highest_par" && pass >= 2L) {
       # For each multi-eligible player, assign to position with highest PAR
       multi_eligible_mask <- grepl("\\|", projections$POS_ELIGIBILITY) &
-        !grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY)
+        !is_pitcher
 
       for (i in which(multi_eligible_mask)) {
         player_row <- projections[i, , drop = FALSE]
@@ -1140,7 +1158,7 @@ replacement_level <- function(
 #'
 #' @param prices A data frame of historical auction results.  Required columns:
 #'   `year`, `player_name`, `price`, `pos_eligibility` (pipe-delimited,
-#'   e.g., `"1B|3B"`).  Optional: `player_id`, `is_keeper` (logical).
+#'   e.g., `"1B|3B"`; commas and slashes are converted).  Optional: `player_id`, `is_keeper` (logical).
 #'   When `player_id` is absent, matching falls back to Unicode-normalized
 #'   name matching.
 #' @param n_teams Positive integer.  Number of teams in the league.
@@ -1232,6 +1250,7 @@ replacement_from_prices <- function(
 
   # Normalize column names to uppercase
   names(prices) <- toupper(names(prices))
+  prices$POS_ELIGIBILITY <- .normalize_eligibility(prices$POS_ELIGIBILITY)
   cats_upper <- toupper(categories)
 
   if (verbose && !("PLAYER_ID" %in% names(prices))) {
@@ -1637,7 +1656,8 @@ replacement_from_prices <- function(
 ) {
   # Two-way players: those with PAR > 0 in both batter and pitcher roles. They
   # appear either as one batter row plus one pitcher row with the same ID, or as
-  # a single row with both kinds of eligibility (e.g. "OF|SP").
+  # a single row with both kinds of eligibility (e.g. "OF|SP"), unless its
+  # player_type puts it on one side.
   side_par <- function(i, pos, cats) {
     repl_row <- repl_stats_df[repl_stats_df$position %in% pos, , drop = FALSE]
     if (nrow(repl_row) == 0L) {
@@ -1650,7 +1670,12 @@ replacement_from_prices <- function(
 
   ids <- as.character(projections$PLAYER_ID)
   elig <- strsplit(projections$POS_ELIGIBILITY, "|", fixed = TRUE)
-  has_bat <- vapply(elig, function(p) any(!p %in% PITCHER_POSITIONS), logical(1L))
+  type <- .player_side(projections["PLAYER_TYPE" == names(projections)])
+  has_bat <- ifelse(
+    type %in% c("batter", "pitcher"),
+    type %in% "batter",
+    vapply(elig, function(p) any(!p %in% PITCHER_POSITIONS), logical(1L))
+  )
   has_pit <- !is.na(role) & role %in% c("SP", "RP")
 
   two_way_ids <- character(0L)
@@ -1694,7 +1719,7 @@ replacement_from_prices <- function(
   for (pos in positions) {
     is_pitcher_pos <- pos %in% c("SP", "RP")
     if (is_pitcher_pos) {
-      pos_mask <- grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY)
+      pos_mask <- .is_pitcher_row(projections)
     } else {
       pos_mask <- current_assignments %in% pos
     }

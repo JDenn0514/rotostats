@@ -119,6 +119,11 @@
 #'   ERA/WHIP pool construction) and `AB` (for AVG pool construction) when
 #'   those rate stats are scored. Column names are normalized to uppercase at
 #'   entry; no message is emitted for the normalization.
+#'   Optional `player_type` (`"batter"`, `"pitcher"` or `"two_way"`, any letter
+#'   case) sets the side each row is scored on; `"two_way"` rows are scored on
+#'   both. Without it, rows whose `pos_eligibility` includes SP, RP or P are
+#'   pitchers and other rows batters. With neither, every row is scored in
+#'   every category.
 #' @param denominators An `sgp_denominators` S3 object produced by
 #'   [sgp_denominators()]. The scored categories are `names(denominators)`.
 #'   **Important:** `attr(denominators, "rate_conversion")` is read from the
@@ -662,21 +667,7 @@ sgp <- function(
   # Used to NA-fill cross-side sgp cells. Rows with NA classification (e.g.,
   # synthesized replacement rows that lack player_type / pos_eligibility) are
   # skipped by the cross-side mask so their SGP values are preserved.
-  row_side <- if ("player_type" %in% names(projections)) {
-    as.character(projections$player_type)
-  } else if ("POS_ELIGIBILITY" %in% names(projections)) {
-    elig <- projections$POS_ELIGIBILITY
-    rs <- ifelse(grepl(PITCHER_ELIG_REGEX, elig), "pitcher", "batter")
-    rs[is.na(elig)] <- NA_character_
-    rs
-  } else if ("pos_eligibility" %in% names(projections)) {
-    elig <- projections$pos_eligibility
-    rs <- ifelse(grepl(PITCHER_ELIG_REGEX, elig), "pitcher", "batter")
-    rs[is.na(elig)] <- NA_character_
-    rs
-  } else {
-    rep(NA_character_, n_players) # cannot classify; skip NA-fill
-  }
+  row_side <- .player_side(projections)
 
   # Pre-allocate named list of SGP vectors keyed by sanitized column name.
   sgp_col_names <- paste0("sgp_", scored_cats)
