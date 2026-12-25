@@ -9,7 +9,7 @@
 #' The returned tibble is in long format: one row per player, with a
 #' `player_type` column (`"batter"` / `"pitcher"`) distinguishing the two
 #' groups. `svhd` is derived as `sv + hld`. Pitcher rows include an `so`
-#' column: when FanGraphs supplies `SO`, it is passed through (lowercased);
+#' column: projected strikeouts (`SO` or `K`) are used when supplied;
 #' otherwise it is derived as `` `k/9` * ip / 9 ``.
 #'
 #' @param source One of `"steamer"` (default), `"zips"`, `"atc"`,
@@ -18,10 +18,16 @@
 #'   `NULL` (default) resolves to the current calendar year; passing any
 #'   other value aborts.
 #' @param player_type One of `"batters"`, `"pitchers"`, or `"both"` (default).
+#'   Custom rows labelled `"two_way"` are kept in every case.
 #' @param data Required when `source = "custom"`; a data.frame containing at
-#'   minimum one of `name` or `playerid`, plus one column per scored
-#'   category. Passed through unchanged (no normalization is applied),
-#'   coerced to a tibble on return.
+#'   minimum one of `player_name` (or `name`) or `player_id` (or `playerid`),
+#'   plus one column per scored category. [`replacement_level()`] needs both,
+#'   along with `pos_eligibility`. Column names are matched without regard to
+#'   case and returned under the names described in Value; `pos` or `minpos`
+#'   becomes `pos_eligibility`, with `/` separators changed to `|`. An
+#'   optional `player_type` column must hold `"batter"`, `"pitcher"`, or
+#'   `"two_way"`; without it, the type is inferred from `pos_eligibility`,
+#'   then `IP`.
 #' @param mlb_only Logical, default `TRUE`. When `TRUE`, rows whose `league`
 #'   value is not `"AL"` or `"NL"` (including `NA`) are dropped after fetch.
 #'   Ignored on the `source = "custom"` path. Set to `FALSE` to retain minor
@@ -41,6 +47,11 @@
 #'   reshaping. Some categories are missing from some systems (e.g. `QS` from
 #'   ZiPS).
 #'
+#'   Custom data comes back under the same names, lowercased, with missing
+#'   `svhd`, `so`, and strikeout spellings derived the same way. Pitchers
+#'   supplied without a position column get `"P"`, unless batters are returned
+#'   with them. Columns that are neither supplied nor derivable are not added.
+#'
 #' @seealso [`sgp()`], [`replacement_level()`]
 #'
 #' @examples
@@ -55,6 +66,18 @@
 #' pit <- get_projections(source = "thebat", player_type = "pitchers")
 #' }
 #'
+#' # Your own projections
+#' get_projections(
+#'   source = "custom",
+#'   data = data.frame(
+#'     name = c("Batter A", "Pitcher B"),
+#'     playerid = c("1", "2"),
+#'     pos = c("SS/OF", "SP"),
+#'     HR = c(25, NA),
+#'     K = c(NA, 200)
+#'   )
+#' )
+#'
 #' @export
 get_projections <- function(source      = "steamer",
                             year        = NULL,
@@ -68,8 +91,7 @@ get_projections <- function(source      = "steamer",
   mlb_only    <- .validate_mlb_only(mlb_only)
 
   if (source == "custom") {
-    data <- .classify_custom_player_type(data)
-    return(tibble::as_tibble(data))
+    return(tibble::as_tibble(.prepare_custom_projections(data, player_type)))
   }
 
   tibble::as_tibble(
