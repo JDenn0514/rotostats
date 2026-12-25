@@ -298,8 +298,8 @@ pvm <- function(
       c(
         "{.fn pvm} does not support {.code multi_pos = \"all\"} replacement objects.",
         "i" = paste0(
-          "Re-run {.fn replacement_level} with {.code multi_pos = \"best\"} (or ",
-          "{.val highest_par}, {.val primary}, or {.val custom})."
+          "Re-run {.fn replacement_level} with {.code multi_pos = \"highest_par\"} ",
+          "(or {.val primary} or {.val custom})."
         )
       ),
       class = "rotostats_error_multi_pos_all_unsupported",
