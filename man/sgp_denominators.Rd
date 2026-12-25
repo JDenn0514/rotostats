@@ -53,6 +53,8 @@ Per-category overrides via \code{category_spec} take precedence. Years in
 \item A weight constructor: \code{\link[=flat]{flat()}}, \code{\link[=linear_decay]{linear_decay()}}, or \code{\link[=exp_decay]{exp_decay()}}
 (default: \code{exp_decay(0.9)}).
 \item \code{"flat"} or \code{"linear"} as character shorthands.
+\item A plain function of signature \verb{function(years_ago)} returning one
+finite, non-negative number.
 Per-category overrides via \code{category_spec} take precedence.
 }}
 
@@ -108,11 +110,16 @@ denominator computation. Default: \code{"roto_pts"}.}
 \item{n_bootstrap}{Non-negative integer. Number of year-level bootstrap
 replicates for CI estimation. \code{0L} (default) disables bootstrapping. When
 positive, year-level percentile bootstrap CIs are returned in
-\verb{$bootstrap_ci}. See the Caveats section for coverage properties.}
+\verb{$bootstrap_ci}. A category with only one usable season resamples teams
+within that season instead, with a
+\code{rotostats_warning_single_season_bootstrap} warning. See the Caveats
+section for coverage properties.}
 
-\item{denom_floor}{Positive numeric. Near-zero slope guard threshold. If
-\code{abs(weighted_slope) < denom_floor}, the denominator is set to \code{Inf} and a
-\code{rotostats_warning_near_zero_slope} warning is emitted. Default: \code{1e-9}.}
+\item{denom_floor}{Positive numeric. Near-zero guard threshold. If
+\code{abs(weighted_slope) < denom_floor} under \code{method = "ols"}, the function
+aborts with \code{rotostats_error_invalid_denominator}. A year whose category
+variance is below \code{denom_floor} is dropped under every method. Default:
+\code{1e-9}.}
 
 \item{ci_level}{Numeric in \verb{(0, 1)}. Bootstrap CI nominal coverage level.
 Used only when \code{n_bootstrap > 0}. Default: \code{0.95}.}
@@ -172,6 +179,17 @@ expected range of \code{n} standard normal variables (see
 \code{\link[=expected_range_normal]{expected_range_normal()}}). This method targets a different estimand than
 OLS — its output is approximately 12x larger for typical 12-team leagues.
 Do not mix OLS and SD denominators across categories.
+}
+
+\subsection{Degenerate years}{
+
+A year is dropped from a category, with a warning, when the category has
+fewer than 2 valid teams (\code{rotostats_warning_empty_category_year} for none,
+\code{rotostats_warning_too_few_teams} for one) or when all teams are tied
+(\code{rotostats_warning_zero_variance_category}). If no year is left, the
+denominator is \code{NA} with a \code{rotostats_warning_no_valid_years} warning. A
+denominator that would be zero, negative or infinite is never returned; the
+function aborts with \code{rotostats_error_invalid_denominator}.
 
 The \code{denom_floor} guard caused zero near-zero triggers across 115,000
 simulation runs under tested DGPs; the default is conservative, not
@@ -253,6 +271,11 @@ in relative terms (bias < 2\% of denominator value).
 bootstrap corrects for this bias and is a planned enhancement.
 \item For \code{n_years >= 10}, percentile CIs are adequate for most applications.
 }
+
+\strong{Single-season intervals.} With one usable season, the interval comes from
+resampling teams, so it leaves out year-to-year variation. With
+\code{method = "gap"} it also cannot extend above the point estimate, because a
+resample never has a wider range than the original teams.
 }
 
 \examples{
