@@ -217,7 +217,8 @@ graph TD
     MPOS --> H4["H4: max_iter guard\nif pass >= max_iter break"]
 
     H1 -->|"converged=TRUE"| DONE["break"]
-    H2 -->|"converged=FALSE\ncycle_detected=TRUE"| DONE
+    H2 -->|"first repeat:\nhold pool means and SDs"| H4
+    H2 -->|"second repeat, or SGP:\nconverged=FALSE\ncycle_detected=TRUE"| DONE
     H4 -->|"converged=FALSE"| DONE
 
     DONE --> WARN["cli_warn\nassignment_cycle or\nconvergence_not_reached"]
@@ -588,7 +589,10 @@ graph TD
     HASH --> PCONV{"assignments_converged\nAND stats_converged?"}
     PCONV -->|"yes"| CONV["converged = TRUE\nbreak"]
     PCONV -->|"no"| HCHECK{"assignments changed and\nnew_hash %in% assignment_hash_history?"}
-    HCHECK -->|"yes"| CYCLE["converged = FALSE\ncycle_detected = TRUE\nbreak"]
+    HCHECK -->|"yes"| HELD{"pool means and SDs\nalready held, or SGP?"}
+    HELD -->|"no"| HOLD["hold them\nclear history"]
+    HOLD --> MCHECK
+    HELD -->|"yes"| CYCLE["converged = FALSE\ncycle_detected = TRUE\nbreak"]
     HCHECK -->|"no"| PUSHBUF["push hash\ntail() eviction\nincrement pass"]
     PUSHBUF --> MCHECK{"pass >= max_iter?"}
     MCHECK -->|"yes"| NOTCONV["converged = FALSE\nbreak"]
@@ -671,7 +675,7 @@ graph TD
 | `R/replacement_internal.R` — `format_replacement_output()` | Constructs the 7-element output list; called by both exported functions | Base R | No |
 | `R/replacement_internal.R` — `compute_positional_adjustments()` | Computes scarcity premiums via fvarz/sgp/dollar/posblend, in common units, positive meaning scarce in each; enforces zero-sum. No valuation function reads them | `cli`, `rlang` | No |
 | `R/replacement_internal.R` — `assert_replacement_output_contract()` | Final validation of the complete output object before return | `cli` | No |
-| `R/replacement_internal.R` — other internal helpers | `.abort_not_implemented()`, `.pitcher_slots_by_role()`, `boundary_band()`, `compute_band_indices()`, `detect_cliff()`, `compute_replacement_stat_line()`, `rate_contribution()`, `category_scales()`, `compute_pool_zscores()`, `reassign_positions()`, `compute_par_at_pos()`, `infer_pitcher_roles()`, `normalize_player_name()`, `assert_zero_sum()`, `.overperformance_score()`, `.within_trim_limit()`, `kde_trough()` | `stats`, `stringi` | No |
+| `R/replacement_internal.R` — other internal helpers | `.abort_not_implemented()`, `.pitcher_slots_by_role()`, `boundary_band()`, `compute_band_indices()`, `detect_cliff()`, `compute_replacement_stat_line()`, `rate_contribution()`, `category_scales()`, `compute_pool_zscores()`, `position_scores()`, `reassign_positions()`, `compute_par_at_pos()`, `infer_pitcher_roles()`, `normalize_player_name()`, `assert_zero_sum()`, `.overperformance_score()`, `.within_trim_limit()`, `kde_trough()` | `stats`, `stringi` | No |
 | `R/replacement_params.R` — `default_replacement_params` | Exported list of **9** numeric constants, incl. `cycle_history_window = 5L`. `calibration_min_n` was removed because nothing used it. `.resolve_replacement_params()` applies overrides | — | **YES** |
 | `R/replacement_params.R` — `rate_stat_denominators()` | Returns the `RATE_STAT_DENOMINATORS` named character vector; `.rate_volume_cols()` combines it with the user's `rate_denominators` | — | No |
 | `R/inverse-categories.R` — `inverse_categories()` | New exported accessor; returns `INVERSE_CATEGORIES` (ERA, WHIP, FIP, XFIP, SIERA, XERA, BB/9, HR/9, BB%_PITCHER, K%_BATTER, SO%_BATTER); Layer-3 fallback for `sgp_denominators()`. `.effective_inverse_categories(config)` gives a league's set, for every valuation function and `replacement_level()` | — | **YES — new file** |
@@ -1298,7 +1302,9 @@ most pools oscillate. With `sort_by = "sgp"`, passes after the first rank by `to
 From pass 2 on, `reassign_positions()` moves multi-eligible players to their highest-PAR
 position. Positions are compared in z-score units for either `sort_by`. Players move one at a
 time, both lines are updated after each move, and a position never drops below its number of
-roster spots.
+roster spots. A moved player is ranked with their score at the new position (`position_scores()`)
+right away, and a loop among players within a pass is ended by ignoring gains up to the smallest
+one in it (#98).
 Convergence requires BOTH zero assignment changes AND `max(|Delta_replacement_stats|) < tol`.
 
 **State-hash cycle detection (this run):**
@@ -1311,7 +1317,9 @@ hash(a) = paste(names(a)[order(names(a))], a[order(names(a))], collapse = "|")
 ```
 
 The sort by player ID ensures order-invariance. On any pass where the assignments changed and
-`new_hash %in% assignment_hash_history`, the loop breaks with `converged = FALSE` and
+`new_hash %in% assignment_hash_history`, the pool means and SDs behind the ranking are held
+(`held_rates`) and the history starts over. On the next such pass, or the first with
+`sort_by = "sgp"`, the loop breaks with `converged = FALSE` and
 `cycle_detected = TRUE`, returns the pass just run, and emits
 `rotostats_warning_assignment_cycle`. This generalizes the old 2-lag detector to catch cycles of period 2 through N.
 
@@ -1348,7 +1356,7 @@ Both sites use `normalize_player_name()` from `replacement_internal.R`. See `pla
 
 ### Known Limitations and Follow-up Tickets
 
-1. **Study C needs a new run**: Its recorded convergence_rate of 1.0 counted cycles as convergence. They no longer count, and in a 20-replication run 13 settled, against a target of 99%. See `plans/follow-ups.md`.
+1. **Study C (#98)**: Its recorded convergence_rate of 1.0 counted cycles as convergence. Without them it was 0.68 over 500 replications. Since #98 all 500 settle, with a median of 4 passes.
 
 2. **Study E near-miss (median rank diff = 3, pct_within_2 = 0.46; targets 2.0 and 0.90)**: The remaining gap reflects residual DGP-E sensitivity after the focal-pitcher quality fix; the algorithm correctly uses `n_teams × roster_slots[pos]` for boundary indexing (Study D confirms 100% K_eff correctness). Follow-up: tighten DGP-E focal pitcher or review thresholds (median ≤ 5, pct_within_2 ≥ 0.80 may be more appropriate for a static focal pitcher).
 
@@ -1375,7 +1383,7 @@ Both sites use `normalize_player_name()` from `replacement_internal.R`. See `pla
 
 ## Key Design Decisions (replacement-higher-order-cycle-2026-04-17)
 
-1. **State-hash ring buffer over 2-lag `old_old_assignments`**: The old 2-lag detector caught only period-2 cycles. The new ring buffer of depth N catches any cycle of period 2 through N. With N=5, periods 3, 4, and 5 are also caught. Study C confirmed all observed cycles in DGP-C are period 2 or 3; N=5 provides a 2x safety margin. Since #56 a detected cycle is reported as `converged = FALSE` with a warning, not as convergence. The detector is O(N x L) per pass — negligible for N <= 50 and typical hash lengths.
+1. **State-hash ring buffer over 2-lag `old_old_assignments`**: The old 2-lag detector caught only period-2 cycles. The new ring buffer of depth N catches any cycle of period 2 through N. With N=5, periods 3, 4, and 5 are also caught. Study C confirmed all observed cycles in DGP-C are period 2 or 3; N=5 provides a 2x safety margin. Since #56 a detected cycle is reported as `converged = FALSE` with a warning, not as convergence. Since #98 the first repeat only holds the pool means and SDs. The detector is O(N x L) per pass — negligible for N <= 50 and typical hash lengths.
 
 2. **Order-invariant hash via `order(names(a))`**: The greedy reassignment loop processes players in arbitrary order that may vary between passes. Sorting by player ID before `paste()` ensures two assignment vectors with identical player-position mappings produce the same hash regardless of evaluation order. Without this sort, genuine cycles would be missed due to hash instability.
 

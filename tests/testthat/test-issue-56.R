@@ -215,7 +215,8 @@ test_that("a cycle is reported as a cycle, not as convergence", {
   expect_true(attr(r, "cycle_detected"))
   expect_false(attr(r, "converged"))
   expect_false(r$params$converged)
-  expect_equal(calls, 2L)
+  # the first repeat only holds the pool means and SDs (#98), the second is a cycle
+  expect_equal(calls, 4L)
   # code that handles non-convergence also sees a cycle
   expect_warning(
     replacement_level(p, cfg56()),

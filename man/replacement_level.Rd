@@ -149,7 +149,8 @@ or \code{"custom"}.  Controls multi-eligible position assignment.
 player is worth most over replacement.  Categories are added up in z-score
 units, with rate stats weighted by volume, for either \code{sort_by}.  A move
 that would leave a position with too few players for its roster spots is not
-made.  \code{"primary"} uses the first listed position that has a slot in the
+made.  When players keep displacing each other, gains too small to end that
+are ignored.  \code{"primary"} uses the first listed position that has a slot in the
 league.}
 
 \item{position_assignments}{Named character vector (\code{player_id} → position)
@@ -213,7 +214,8 @@ league's roster spots, combo slots included), \code{converged}, \code{iterations
 argument was given.
 
 \code{converged} is \code{TRUE} only when neither the assignments nor the replacement
-lines change any more.  When the assignments repeat in a cycle instead,
+lines change any more.  When the assignments repeat, the means and SDs behind
+the player ranking are held from then on.  Should they still repeat,
 \code{cycle_detected} is \code{TRUE}, \code{converged} is \code{FALSE}, and a warning of class
 \code{rotostats_warning_assignment_cycle} is given.  The replacement lines,
 \code{position_assignments} and \code{rostered} always come from the same pass.

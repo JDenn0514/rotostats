@@ -627,16 +627,26 @@ Both conditions must hold simultaneously. Hard cap: `max_iter` passes (default 2
 cap is reached, emit `rotostats_warning_convergence_not_reached` and return the last pass with
 `converged = FALSE`. Non-convergence is a warning, not an error, following `lme4` convention.
 
-**Cycles:** When the assignments change back to ones used on one of the last
-`cycle_history_window` passes, they would repeat forever. The last pass run is returned, not a
+**Settling:** Players move one at a time. Three rules make the moves end (#98):
+
+1. A moved player is ranked with their score at the new position right away. The score depends on
+   the position, because rate stats count against its pass-1 replacement rate. With the score of the
+   old position, the next pass would rank the player differently and could send them back.
+2. When the assignments return to earlier ones within a pass, gains up to the smallest in that loop
+   no longer count.
+3. The pool means and SDs are measured again on every pass, until the assignments change back to
+   ones used on one of the last `cycle_history_window` passes. From then on they are held.
+
+**Cycles:** When the assignments still change back to earlier ones after rule 3, or do so at all with
+`sort_by = "sgp"`, they would repeat forever. The last pass run is returned, not a
 "best" one, with `converged = FALSE`, `attr(result, "cycle_detected") = TRUE` and
 `rotostats_warning_assignment_cycle` (which also carries the class
 `rotostats_warning_convergence_not_reached`). A cycle is never reported as convergence.
 
 Position assignment circularity (when `multi_pos = "highest_par"`) and SGP circularity
 converge in the same iteration loop — no separate loop is needed. With `sort_by = "zscore"` the
-rate baseline is fixed after pass 1, so position assignments are the only thing that changes
-between passes.
+rate baseline is fixed after pass 1, so the position assignments, and the pool means and SDs that
+follow from them, are the only things that change between passes.
 
 **Note on pass count and seed quality:** The number of passes to convergence is dominated by
 multi-position reassignment churn, not by z-score seed quality at thin positions. A catcher or

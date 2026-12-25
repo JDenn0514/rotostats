@@ -27,6 +27,15 @@ them.
   multi-position players. Few players move, but the replacement lines of the
   positions involved change, and with them the price of everyone there (#56).
 
+* `replacement_level(multi_pos = "highest_par")` ranks a player it moves with
+  their score at the new position right away. It used to keep the score of the
+  old position until the next pass, which could send the player back and forth
+  without end, so the prices depended on the pass it stopped at. Players who
+  displace each other in a loop now come to rest too; some of those results were
+  reported as converged. *Affects:* leagues with multi-position players that
+  score a rate stat. In tests with current projections, 1% of league setups did
+  not settle before. About 7% of the others have a price that changes (#98).
+
 * `zaa()`, `zar()`, and `pvm()` build their pools from rostered players only, as
   documented. Means, SDs, category counts, and share denominators used to include
   every projected player. Unrostered players keep a row and are measured against

@@ -126,7 +126,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   player is worth most over replacement.  Categories are added up in z-score
 #'   units, with rate stats weighted by volume, for either `sort_by`.  A move
 #'   that would leave a position with too few players for its roster spots is not
-#'   made.  `"primary"` uses the first listed position that has a slot in the
+#'   made.  When players keep displacing each other, gains too small to end that
+#'   are ignored.  `"primary"` uses the first listed position that has a slot in the
 #'   league.
 #' @param position_assignments Named character vector (`player_id` → position)
 #'   or `NULL` (default).  Starting positions; `multi_pos = "custom"` keeps them
@@ -259,7 +260,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   argument was given.
 #'
 #'   `converged` is `TRUE` only when neither the assignments nor the replacement
-#'   lines change any more.  When the assignments repeat in a cycle instead,
+#'   lines change any more.  When the assignments repeat, the means and SDs behind
+#'   the player ranking are held from then on.  Should they still repeat,
 #'   `cycle_detected` is `TRUE`, `converged` is `FALSE`, and a warning of class
 #'   `rotostats_warning_assignment_cycle` is given.  The replacement lines,
 #'   `position_assignments` and `rostered` always come from the same pass.
@@ -816,6 +818,8 @@ replacement_level <- function(
   delta <- NA_real_
   sgp_result <- NULL
   rate_baseline <- NULL # pass-1 replacement lines, set at the end of pass 1
+  score_at <- NULL # batters' ranking scores at each position
+  held_rates <- NULL # set when assignments repeat; see "Cycle detection"
 
   repeat {
     # -----------------------------------------------------------------------
@@ -834,6 +838,10 @@ replacement_level <- function(
         ]
       }
 
+      # Pool means and SDs depend a little on where everyone is, so they are
+      # measured again on every pass until `held_rates` holds them
+      scale_rates <- if (is.null(held_rates)) repl_rates else held_rates
+
       z_batters <- compute_pool_zscores(
         projections[batter_rows, , drop = FALSE],
         pool_size_b,
@@ -842,8 +850,28 @@ replacement_level <- function(
         order_col_h,
         inverse_cats = inverse_cats,
         rate_vols = batter_rate_vols,
-        repl_rates = repl_rates[batter_rows, , drop = FALSE]
+        repl_rates = repl_rates[batter_rows, , drop = FALSE],
+        scale_rates = scale_rates[batter_rows, , drop = FALSE]
       )
+      if (multi_pos == "highest_par" && pass >= 2L) {
+        score_at <- matrix(
+          NA_real_, nrow(projections), length(active_batter_pos)
+        )
+        score_at[batter_rows, ] <- position_scores(
+          projections[batter_rows, , drop = FALSE],
+          lines = rate_baseline[
+            match(active_batter_pos, rate_baseline$position), ,
+            drop = FALSE
+          ],
+          scale_rates = scale_rates[batter_rows, , drop = FALSE],
+          pool_size = pool_size_b,
+          scored_cats = batting_cats_upper,
+          K = K,
+          order_col = order_col_h,
+          inverse_cats = inverse_cats,
+          rate_vols = batter_rate_vols
+        )
+      }
       z_pitchers <- compute_pool_zscores(
         projections[pitcher_rows_idx, , drop = FALSE],
         pool_size_p,
@@ -1135,7 +1163,8 @@ replacement_level <- function(
         ),
         K = K,
         cliff_vals = cliff_vals_h,
-        cliff_args = cliff_args
+        cliff_args = cliff_args,
+        score_at = score_at
       )
     }
     # "primary" keeps the seed and "custom" the caller's assignments
@@ -1187,8 +1216,15 @@ replacement_level <- function(
       !assignments_stable &&
         assignment_hash(new_assignments) %in% assignment_hash_history
     ) {
-      cycle_detected <- TRUE
-      break
+      # The pool means and SDs also change with the assignments. Hold them from
+      # the first repeat on, so that the same assignments always give the same
+      # scores; only a repeat after that is a cycle. SGP scores never change.
+      if (sort_by == "sgp" || !is.null(held_rates)) {
+        cycle_detected <- TRUE
+        break
+      }
+      held_rates <- repl_rates
+      assignment_hash_history <- character(0L)
     }
 
     if (pass >= max_iter) {
