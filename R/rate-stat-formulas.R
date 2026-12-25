@@ -216,7 +216,8 @@ RATE_STAT_FORMULAS <- list(
 #'   \item{`pool_type`}{Character scalar. Either `"pitcher"` (pool sized from
 #'     `pool_sizes(config)$pitchers` and selected by descending IP) or
 #'     `"batter"` (pool sized from `pool_sizes(config)$batters` and selected
-#'     by descending AB or the entry's `denominator_col`).}
+#'     by descending AB or the entry's `denominator_col`). The pool holds only
+#'     players on that side.}
 #' }
 #'
 #' Pass a list of the same shape as `rate_stat_formulas` to [sgp()] to
