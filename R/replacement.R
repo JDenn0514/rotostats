@@ -1337,28 +1337,51 @@ replacement_level <- function(
 #' compute the mean end-of-season stat line for each position.  No projection
 #' pool, no sorting, no band, no cliff detection, no SP/RP inference.
 #'
+#' Only players eligible at a position with a slot count.  A player counts at
+#' every such position on their own side: batters at batter positions,
+#' pitchers at `SP`, `RP` and `P`.  A side without scored categories has no
+#' players.  Rows without a price are dropped with a message.
+#'
 #' Most useful as a validation layer on `replacement_level()` output or as
 #' the primary method in leagues with 5+ seasons of low-keeper-density
 #' auction history.
 #'
+#' @section Trimming:
+#' Batters and pitchers are trimmed separately.  Each scored stat is put in
+#' standard deviations of the \$1 players on that side, with lower-is-better
+#' stats ([inverse_categories()]) turned around, and averaged into one score per
+#' player.  `trim_method` then removes players whose score is too high.
+#'
+#' A player missing a stat is compared with the other players on the stats they
+#' do have, and a stat that is the same for everyone is ignored.  Players
+#' without any scored stat are never trimmed.  Where the IQR or MAD of the
+#' scores is 0, their standard deviation sets the limit instead.
+#'
 #' @param prices A data frame of historical auction results.  Required columns:
 #'   `year`, `player_name`, `price`, `pos_eligibility` (pipe-delimited,
-#'   e.g., `"1B|3B"`; commas and slashes are converted).  Optional: `player_id`, `is_keeper` (logical).
+#'   e.g., `"1B|3B"`; commas and slashes are converted), and one numeric column
+#'   per scored category.  Optional: `player_id`, `is_keeper` (logical), and
+#'   `player_type` (`"batter"` or `"pitcher"`), which otherwise follows from
+#'   eligibility.  With a volume column such as `IP` or `AB`, rate stats of
+#'   players whose volume is 0 count as missing.
 #'   When `player_id` is absent, matching falls back to Unicode-normalized
 #'   name matching.
 #' @param n_teams Positive integer.  Number of teams in the league.
-#' @param roster_slots Named integer vector.  Roster slots per position.
+#' @param roster_slots Named vector of whole numbers.  Roster slots per
+#'   position, pitchers included, e.g. `c(C = 1, OF = 3, SP = 6, RP = 3)`.  Use
+#'   `P` instead of `SP` and `RP` for slots that any pitcher can fill.
 #' @param batting_categories Character vector of scored batter categories.
 #'   May be empty (`character(0L)`) for pitcher-only leagues.
 #' @param pitcher_categories Character vector of scored pitcher categories.
 #'   May be empty (`character(0L)`) for batter-only leagues.
 #' @param trim_method Character scalar.  `"iqr"` (default) — remove above
-#'   Q3 + 1.5×IQR; `"mad"` — remove above median + 3×MAD; `"kde"` — detect
-#'   trough via kernel density estimation (errors if no trough found).
-#'   Ignored when `is_keeper` is present in `prices`.
+#'   Q3 + 1.5×IQR; `"mad"` — remove above median + 3×MAD; `"kde"` — remove
+#'   above the first clear trough past the median in a kernel density estimate
+#'   (errors if either side has none).  Ignored when `is_keeper` is present in
+#'   `prices`.
 #' @param calibration_min_n Positive integer.  Minimum number of \$1 players
-#'   remaining after trimming.  If fewer remain, emits
-#'   `rotostats_warning_calibration_suppressed` and returns `NULL`.
+#'   remaining after trimming, batters and pitchers together.  If fewer remain,
+#'   emits `rotostats_warning_calibration_suppressed` and returns `NULL`.
 #'   Default `15L`.
 #' @param verbose Logical.  If `TRUE`, emit name-match failure warnings.
 #'   Default `FALSE`.
@@ -1366,6 +1389,11 @@ replacement_level <- function(
 #' @return Same named list schema as `replacement_level()` with
 #'   `method = "prices"` in `params`, or `NULL` when calibration is
 #'   suppressed.  `attr(result, "projections")` is `NULL`.
+#'
+#'   Batter positions have `NA` in pitcher categories and the other way round.
+#'   A position without any \$1 player has `NA` in every category and
+#'   `n_band_players = 0`.  A scored stat that some players are missing is
+#'   averaged over the others, with `rotostats_warning_missing_stat`.
 #'
 #' @seealso `replacement_level()`
 #'
@@ -1410,7 +1438,10 @@ replacement_from_prices <- function(
   # -------------------------------------------------------------------------
   checkmate::assert_data_frame(prices, min.rows = 1L)
   checkmate::assert_int(n_teams, lower = 1L)
-  checkmate::assert_integer(roster_slots, names = "named", lower = 0L)
+  checkmate::assert_integerish(
+    roster_slots, names = "named", lower = 0, any.missing = FALSE
+  )
+  roster_slots <- .as_whole(roster_slots)
   checkmate::assert_character(batting_categories, min.len = 0L)
   checkmate::assert_character(pitcher_categories, min.len = 0L)
   stopifnot(length(batting_categories) + length(pitcher_categories) >= 1L)
@@ -1436,7 +1467,30 @@ replacement_from_prices <- function(
   # Normalize column names to uppercase
   names(prices) <- toupper(names(prices))
   prices$POS_ELIGIBILITY <- .normalize_eligibility(prices$POS_ELIGIBILITY)
-  cats_upper <- toupper(categories)
+  cats_upper <- unique(toupper(categories))
+  side_cats <- list(
+    batter = unique(toupper(batting_categories)),
+    pitcher = unique(toupper(pitcher_categories))
+  )
+  rate_vols <- list(
+    batter = .rate_volume_cols(side_cats$batter, "batter"),
+    pitcher = .rate_volume_cols(side_cats$pitcher, "pitcher")
+  )
+  prices <- .add_rate_source_cols(prices, cats_upper)
+  for (cat in cats_upper) {
+    vals <- prices[[cat]]
+    if (!is.numeric(vals) && !all(is.na(vals))) {
+      cli::cli_abort(
+        "Column {.val {cat}} in {.arg prices} must be numeric, not {.cls {class(vals)[1]}}.",
+        class = "rotostats_error_wrong_column_type",
+        call = call_env
+      )
+    }
+    # Missing stats are always NA from here on; an absent column is all missing
+    vals <- if (is.null(vals)) rep(NA_real_, nrow(prices)) else as.numeric(vals)
+    vals[!is.finite(vals)] <- NA
+    prices[[cat]] <- vals
+  }
 
   if (verbose && !("PLAYER_ID" %in% names(prices))) {
     raw_names <- prices$PLAYER_NAME
@@ -1474,41 +1528,63 @@ replacement_from_prices <- function(
   # -------------------------------------------------------------------------
 
   # Step 2: Filter to price <= 1
-  dollar_pool <- prices[prices$PRICE <= 1, , drop = FALSE]
+  no_price <- is.na(prices$PRICE)
+  if (any(no_price)) {
+    cli::cli_inform(
+      "Dropped {sum(no_price)} row{?s} without a {.field price} from {.arg prices}."
+    )
+  }
+  dollar_pool <- prices[!no_price & prices$PRICE <= 1, , drop = FALSE]
 
-  # Step 3: Exclude keepers or apply trim_method
-  if ("IS_KEEPER" %in% names(dollar_pool)) {
-    # Exact exclusion
-    dollar_pool <- dollar_pool[
-      !isTRUE(dollar_pool$IS_KEEPER) &
-        !dollar_pool$IS_KEEPER %in% TRUE,
-      ,
-      drop = FALSE
-    ]
-  } else {
-    # Statistical trimming on a composite score (sum of scored category values)
-    score_cols <- intersect(cats_upper, names(dollar_pool))
-    if (length(score_cols) > 0L) {
-      composite <- rowMeans(
-        as.matrix(dollar_pool[, score_cols, drop = FALSE]),
-        na.rm = TRUE
-      )
-      if (trim_method == "iqr") {
-        q3 <- stats::quantile(composite, 0.75, na.rm = TRUE)
-        iqr <- stats::IQR(composite, na.rm = TRUE)
-        keep <- composite <= q3 + 1.5 * iqr
-      } else if (trim_method == "mad") {
-        med <- stats::median(composite, na.rm = TRUE)
-        mad_ <- stats::mad(composite, constant = 1.4826, na.rm = TRUE)
-        keep <- composite <= med + 3 * mad_
-      } else {
-        # "kde"
-        trough <- kde_trough(composite)
-        keep <- composite <= trough
+  # Step 2b: Players who count at a position with a slot, on their own side only
+  positions <- names(roster_slots[roster_slots > 0])
+  pos_side <- ifelse(positions %in% PITCHER_POSITIONS, "pitcher", "batter")
+  is_pitcher <- .is_pitcher_row(dollar_pool)
+  eligible <- strsplit(
+    .side_eligibility(dollar_pool$POS_ELIGIBILITY, is_pitcher), "|", fixed = TRUE
+  )
+  plays <- vapply(seq_along(positions), function(j) {
+    if (length(side_cats[[pos_side[j]]]) == 0L) {
+      rep(FALSE, nrow(dollar_pool))
+    } else if (positions[j] == "P") {
+      is_pitcher # a P slot takes any pitcher
+    } else {
+      vapply(eligible, function(e) positions[j] %in% e, logical(1L))
+    }
+  }, logical(nrow(dollar_pool)))
+  dim(plays) <- c(nrow(dollar_pool), length(positions))
+  in_use <- rowSums(plays) > 0
+
+  # Step 2c: A rate without playing time (an ERA in 0 IP) is a missing stat
+  for (side in names(rate_vols)) {
+    on_side <- is_pitcher == (side == "pitcher")
+    for (cat in names(rate_vols[[side]])) {
+      volume <- dollar_pool[[rate_vols[[side]][[cat]]]]
+      if (!is.null(volume)) {
+        dollar_pool[[cat]][on_side & volume %in% 0] <- NA
       }
-      dollar_pool <- dollar_pool[keep, , drop = FALSE]
     }
   }
+
+  # Step 3: Exclude keepers or apply trim_method to each side
+  keep <- in_use
+  if ("IS_KEEPER" %in% names(dollar_pool)) {
+    keep <- keep & !dollar_pool$IS_KEEPER %in% TRUE
+  } else {
+    for (side in names(side_cats)) {
+      rows <- which(in_use & is_pitcher == (side == "pitcher"))
+      if (length(rows) == 0L) {
+        next
+      }
+      score <- .overperformance_score(
+        dollar_pool[rows, side_cats[[side]], drop = FALSE], INVERSE_CATEGORIES
+      )
+      keep[rows] <- .within_trim_limit(score, trim_method, side)
+    }
+  }
+  dollar_pool <- dollar_pool[keep, , drop = FALSE]
+  is_pitcher <- is_pitcher[keep]
+  plays <- plays[keep, , drop = FALSE]
 
   # Step 4: Calibration suppression guard
   if (nrow(dollar_pool) < calibration_min_n) {
@@ -1523,91 +1599,52 @@ replacement_from_prices <- function(
     return(NULL)
   }
 
-  # Step 5: Per-position mean stat line
-  positions <- names(roster_slots[roster_slots > 0])
-
-  repl_rows_list <- vector("list", length(positions))
-  cliff_rows_list <- vector("list", length(positions))
-  names(repl_rows_list) <- positions
-  names(cliff_rows_list) <- positions
-
-  for (pos in positions) {
-    # Find players eligible at this position
-    pos_pattern <- paste0("(^|\\|)", pos, "(\\||$)")
-    pos_mask <- grepl(pos_pattern, dollar_pool$POS_ELIGIBILITY)
-    pos_df <- dollar_pool[pos_mask, , drop = FALSE]
-
-    if (nrow(pos_df) == 0L) {
-      empty_stats <- stats::setNames(
-        rep(NA_real_, length(cats_upper)),
-        cats_upper
+  # Step 5: Per-position mean stat line. Rates are simple means too, not weighted
+  # by playing time. Categories of the other side stay NA.
+  pos_rows <- stats::setNames(
+    lapply(seq_along(positions), function(j) which(plays[, j])), positions
+  )
+  .warn_missing_band_stats(
+    dollar_pool,
+    band_rows = pos_rows,
+    line_args = list(
+      batter = list(
+        scored_cats = side_cats$batter, rate_vols = rate_vols$batter
+      ),
+      pitcher = list(
+        scored_cats = side_cats$pitcher, rate_vols = rate_vols$pitcher
       )
-      repl_rows_list[[pos]] <- c(
-        list(position = pos),
-        as.list(empty_stats),
-        list(n_band_players = 0L, cliff_detected = FALSE)
-      )
-    } else {
-      # Mean stat line (no IP-weighted ERA/WHIP here — prices method uses simple means)
-      stat_means <- vapply(
-        cats_upper,
-        function(cat) {
-          if (cat %in% names(pos_df)) {
-            mean(pos_df[[cat]], na.rm = TRUE)
-          } else {
-            NA_real_
-          }
-        },
-        numeric(1L)
-      )
+    ),
+    call = call_env
+  )
 
-      repl_rows_list[[pos]] <- c(
-        list(position = pos),
-        as.list(stat_means),
-        list(n_band_players = as.integer(nrow(pos_df)), cliff_detected = FALSE)
-      )
-    }
-
-    cliff_rows_list[[pos]] <- list(
-      position = pos,
-      cliff_detected = FALSE,
-      cliff_location = NA_integer_,
-      cliff_magnitude = NA_real_,
-      swingman = FALSE,
-      n_band_players = as.integer(nrow(pos_df))
-    )
+  n_players <- lengths(pos_rows, use.names = FALSE)
+  repl_stats_df <- data.frame(position = positions)
+  repl_stats_df[cats_upper] <- NA_real_
+  for (j in seq_along(positions)) {
+    cats <- side_cats[[pos_side[j]]]
+    repl_stats_df[j, cats] <- as.list(compute_replacement_stat_line(
+      dollar_pool[pos_rows[[j]], , drop = FALSE], cats, character(0L), character(0L)
+    ))
   }
+  repl_stats_df$n_band_players <- n_players
+  repl_stats_df$cliff_detected <- FALSE
 
-  # Assemble data frames
-  repl_stats_df <- do.call(
-    rbind,
-    lapply(names(repl_rows_list), function(pos) {
-      row <- repl_rows_list[[pos]]
-      df <- as.data.frame(row, stringsAsFactors = FALSE, check.names = FALSE)
-      for (cat in cats_upper) {
-        if (cat %in% names(df)) df[[cat]] <- as.numeric(df[[cat]])
-      }
-      df$n_band_players <- as.integer(row$n_band_players)
-      df$cliff_detected <- FALSE
-      df
-    })
+  cliff_metric_df <- data.frame(
+    position = positions,
+    cliff_detected = FALSE,
+    cliff_location = NA_integer_,
+    cliff_magnitude = NA_real_,
+    swingman = FALSE,
+    n_band_players = n_players
   )
-  rownames(repl_stats_df) <- NULL
-
-  cliff_metric_df <- do.call(
-    rbind,
-    lapply(cliff_rows_list, function(r) {
-      as.data.frame(r, stringsAsFactors = FALSE)
-    })
-  )
-  rownames(cliff_metric_df) <- NULL
 
   # Step 6: Compute positional adjustments (minimal config-like object)
   # Build a minimal config substitute for compute_positional_adjustments
   fake_config <- list(
     n_teams = as.integer(n_teams),
-    roster_slots = roster_slots,
-    pitcher_slots = integer(0L),
+    roster_slots = roster_slots[!names(roster_slots) %in% PITCHER_POSITIONS],
+    pitcher_slots = roster_slots[names(roster_slots) %in% PITCHER_POSITIONS],
     budget = 260L,
     budget_split = 0.67,
     batting_categories = batting_categories,
@@ -1616,13 +1653,10 @@ replacement_from_prices <- function(
   class(fake_config) <- c("league_config", "list")
 
   # Categories are compared in standard deviations of the $1 players on each side
-  dollar_pitcher <- .is_pitcher_row(dollar_pool)
   pool_scales <- function(cats, rows) {
     list(scales = vapply(
-      toupper(cats),
-      function(cat) {
-        if (cat %in% names(dollar_pool)) pool_sd(dollar_pool[[cat]][rows]) else 1
-      },
+      stats::setNames(cats, cats),
+      function(cat) pool_sd(dollar_pool[[cat]][rows]),
       numeric(1L)
     ))
   }
@@ -1637,8 +1671,8 @@ replacement_from_prices <- function(
     pass_number = 1L,
     verbose = verbose,
     units = list(
-      batter = pool_scales(batting_categories, !dollar_pitcher),
-      pitcher = pool_scales(pitcher_categories, dollar_pitcher)
+      batter = pool_scales(side_cats$batter, !is_pitcher),
+      pitcher = pool_scales(side_cats$pitcher, is_pitcher)
     )
   )
 

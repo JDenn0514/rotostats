@@ -1244,15 +1244,121 @@ reassign_positions <- function(
 
 # ---------------------------------------------------------------------------
 
+# .overperformance_score()
+# How far each $1 player on one side is above the others, for trimming.
+#
+# Each stat is put in standard deviations of these players, signed so that
+# higher is better, and averaged. That average varies more for a player with
+# fewer stats, so it is put in standard deviations as well: those of the players
+# who have the same stats, averaged over the same stats. A missing stat therefore
+# makes a player neither easier nor harder to trim, and with complete data the
+# last step changes nothing. Stats without spread are left out.
+#
+# Args:
+#   stats         data.frame of numeric columns, one row per player
+#   inverse_cats  character vector, lower-is-better columns
+#
+# Returns: numeric vector; NA for a player without any stat that varies
+
+#' @noRd
+.overperformance_score <- function(stats, inverse_cats) {
+  # NA where there is no spread; below 1e-9 of the size is rounding error
+  standardize <- function(x, size) {
+    sg <- stats::sd(x, na.rm = TRUE)
+    if (is.na(sg) || sg <= 1e-9 * size) {
+      return(rep(NA_real_, length(x)))
+    }
+    (x - mean(x, na.rm = TRUE)) / sg
+  }
+
+  z <- vapply(names(stats), function(cat) {
+    x <- stats[[cat]]
+    if (all(is.na(x))) {
+      return(rep(NA_real_, length(x)))
+    }
+    z <- standardize(x, size = max(abs(x), na.rm = TRUE))
+    if (cat %in% inverse_cats) -z else z
+  }, numeric(nrow(stats)))
+  dim(z) <- dim(stats)
+
+  has <- !is.na(z)
+  score <- rep(NA_real_, nrow(z))
+  for (i in which(!duplicated(has) & rowSums(has) > 0)) {
+    cols <- has[i, ]
+    peers <- which(rowSums(has[, cols, drop = FALSE]) == sum(cols))
+    same_stats <- rowSums(has[peers, , drop = FALSE]) == sum(cols)
+    peer_score <- standardize(rowMeans(z[peers, cols, drop = FALSE]), size = 1)
+    peer_score[is.na(peer_score)] <- 0 # nothing sets these players apart
+    score[peers[same_stats]] <- peer_score[same_stats]
+  }
+  score
+}
+
+# ---------------------------------------------------------------------------
+
+# .within_trim_limit()
+# Which $1 players on one side are kept by `trim_method`.
+#
+# When over half of the scores are tied, the IQR or MAD can be 0, which would
+# drop everyone above the tie by any amount. The standard deviation takes its
+# place then, scaled to equal it for normal data.
+#
+# Args:
+#   score        numeric vector from .overperformance_score()
+#   trim_method  "iqr", "mad" or "kde"
+#   side         "batter" or "pitcher", for the error message
+#
+# Returns: logical vector; TRUE for a missing score
+
+#' @noRd
+.within_trim_limit <- function(score, trim_method, side) {
+  known <- score[!is.na(score)]
+  if (length(known) == 0L) {
+    return(rep(TRUE, length(score)))
+  }
+  sg <- if (length(known) > 1L) stats::sd(known) else 0
+  spread_or <- function(spread, fallback) if (spread > 1e-9) spread else fallback
+
+  limit <- switch(
+    trim_method,
+    iqr = stats::quantile(known, 0.75, names = FALSE) +
+      1.5 * spread_or(stats::IQR(known), 2 * stats::qnorm(0.75) * sg),
+    mad = stats::median(known) + 3 * spread_or(stats::mad(known), sg),
+    kde = kde_trough(known, paste("$1", side))
+  )
+  is.na(score) | score <= limit + 1e-9 # allow for rounding error in ties
+}
+
+# ---------------------------------------------------------------------------
+
 # kde_trough()
-# Detect the trough between two clusters in a numeric vector via KDE.
+# Detect the trough between the genuine $1 players and the overperformers above
+# them via KDE: the first one that is
+#   - above the median. Overperformers are taken to be the smaller group. A dip
+#     further down only sets weak players apart, and cutting there would keep
+#     them alone;
+#   - at most half as high as the density's peaks on both sides. Shallower dips
+#     are noise within one group.
 # Aborts with rotostats_error_kde_no_trough if no trough is found.
 #
 # Args:
-#   x   numeric vector
+#   x     numeric vector without missing values
+#   pool  character scalar, the players in `x`, for the error message
 
 #' @noRd
-kde_trough <- function(x) {
+kde_trough <- function(x, pool = "$1 player") {
+  no_trough <- function() {
+    cli::cli_abort(
+      c(
+        "No trough detectable in the KDE of the {pool} pool.",
+        "i" = "Use {.code trim_method = \"iqr\"} or {.code \"mad\"} instead."
+      ),
+      class = "rotostats_error_kde_no_trough"
+    )
+  }
+  if (length(x) < 2L) {
+    no_trough()
+  }
   dens <- stats::density(x, adjust = 0.5)
   y <- dens$y
   x_grid <- dens$x
@@ -1266,17 +1372,13 @@ kde_trough <- function(x) {
     FALSE
   )
 
-  trough_x <- x_grid[is_trough]
-  trough_x <- trough_x[trough_x > min(x) & trough_x < max(x)]
+  lower_peak <- pmin(cummax(y), rev(cummax(rev(y))))
+  is_deep <- y <= lower_peak / 2
+  trough_x <- x_grid[is_trough & is_deep]
+  trough_x <- trough_x[trough_x > stats::median(x) & trough_x < max(x)]
 
   if (length(trough_x) == 0L) {
-    cli::cli_abort(
-      c(
-        "No trough detectable in the KDE of the \\$1 player pool.",
-        "i" = "Use {.code trim_method = \"iqr\"} or {.code \"mad\"} instead."
-      ),
-      class = "rotostats_error_kde_no_trough"
-    )
+    no_trough()
   }
 
   min(trough_x)
