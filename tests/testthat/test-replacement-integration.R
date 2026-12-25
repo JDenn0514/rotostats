@@ -241,7 +241,7 @@ test_that("replacement_level() classifies pitchers when pos_eligibility = 'P'", 
   config <- league_config(
     n_teams            = 10L,
     roster_slots       = c(C = 2L, `1B` = 1L, `2B` = 1L, SS = 1L, `3B` = 1L,
-                           OF = 5L, UT = 2L, CI = 1L, MI = 1L),
+                           OF = 5L, UTIL = 2L, CI = 1L, MI = 1L),
     pitcher_slots      = 11L,
     batting_categories = c("AVG", "HR", "R", "RBI", "SB"),
     pitcher_categories = c("W", "ERA", "WHIP", "SV", "K"),
@@ -324,7 +324,7 @@ test_that("replacement_level() + zar() pipeline produces finite pitcher zar", {
   config <- league_config(
     n_teams            = 10L,
     roster_slots       = c(C = 2L, `1B` = 1L, `2B` = 1L, SS = 1L, `3B` = 1L,
-                           OF = 5L, UT = 2L, CI = 1L, MI = 1L),
+                           OF = 5L, UTIL = 2L, CI = 1L, MI = 1L),
     pitcher_slots      = 11L,
     batting_categories = c("AVG", "HR", "R", "RBI", "SB"),
     pitcher_categories = c("W", "ERA", "WHIP", "SV", "K"),

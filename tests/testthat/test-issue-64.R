@@ -100,6 +100,19 @@ test_that("a side that scores categories needs slots", {
   )
 })
 
+test_that("a league with no slots at all aborts, whichever side it scores", {
+  none <- character(0)
+  zero <- list(roster_slots = c(OF = 0), pitcher_slots = 0)
+  for (cats in list(
+    list(), list(pitcher_categories = none), list(batting_categories = none)
+  )) {
+    expect_error(
+      do.call(cfg64, c(zero, cats)),
+      regexp = "at least"
+    )
+  }
+})
+
 test_that("is_keeper = FALSE means no keepers", {
   for (keeper in list(
     list(is_keeper = FALSE, method = "salary_adjust"),

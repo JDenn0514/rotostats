@@ -407,9 +407,7 @@ test_that("R-1: Manual calculation verification with 3-player toy fixture", {
     roster_slots       = c(`1B` = 1L),
     pitcher_slots      = c(SP = 0L, RP = 0L),
     batting_categories = c("HR"),
-    # pitcher_categories supplied as a placeholder; this fixture only exercises
-    # batter HR. The placeholder ensures league_config() accepts the call.
-    pitcher_categories = c("K"),
+    pitcher_categories = character(0L),
     league_type        = "AL"
   )
 
@@ -473,9 +471,7 @@ test_that("R-1b: Delegation identity holds for 10-player toy fixture", {
     roster_slots       = c(`1B` = 1L),
     pitcher_slots      = c(SP = 0L, RP = 0L),
     batting_categories = "HR",
-    # pitcher_categories supplied as a placeholder; this fixture only exercises
-    # batter HR. The placeholder ensures league_config() accepts the call.
-    pitcher_categories = "K",
+    pitcher_categories = character(0L),
     league_type        = "AL"
   )
 
