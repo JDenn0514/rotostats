@@ -251,16 +251,19 @@ REPLACEMENT_PARAM_ARGS <- c(
 #'
 #' @details
 #' The built-in lookup covers all standard rotisserie rate stats and is shared
-#' by [replacement_level()], [zaa()], [zar()], and [pvm()]. A scored category
-#' that is not in the lookup is treated as a counting stat (simple mean);
-#' supply `rate_denominators = c(MyStat = "PA")` to [replacement_level()] to
-#' have its replacement line volume-weighted. `SVHD` and `QS` are listed for
-#' reference but are season totals and are never volume-weighted.
+#' by [replacement_level()], [replacement_from_prices()], [zaa()], [zar()], and
+#' [pvm()]. A scored category that is not in the lookup is treated as a counting
+#' stat; supply `rate_denominators = c(MyStat = "PA")` to [replacement_level()]
+#' to have it weighted by volume there and in the functions that use the result.
+#' For pitchers, the bare names `K%` and `BB%` use `TBF` instead of `PA`.
+#' `SVHD` and `QS` are listed for reference but are season totals. They are not
+#' volume-weighted unless `rate_denominators` names them.
 #'
 #' @return A named character vector. Names are rate-stat category names;
 #'   values are the denominator column name in the `projections` data frame.
 #'
-#' @seealso [replacement_level()], [default_replacement_params]
+#' @seealso [replacement_level()], [default_replacement_params],
+#'   [rate_stat_formulas()] for the formulas [sgp()] and [par()] use
 #'
 #' @examples
 #' rate_stat_denominators()

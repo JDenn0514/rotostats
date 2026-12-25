@@ -17,8 +17,9 @@ zaa(
 }
 \arguments{
 \item{stats}{A data frame of full-season projected or actual statistics.
-Must include all \code{config$categories} columns and, when ERA, WHIP, or AVG
-are scored, \code{IP} and \code{AB} as full-season totals. Optional \code{player_type}
+Must include all \code{config$categories} columns and, for each scored rate stat,
+its volume column (\code{\link[=rate_stat_denominators]{rate_stat_denominators()}}) as a full-season total.
+Optional \code{player_type}
 (\code{"batter"} / \code{"pitcher"}) sets the side of each row; without it, rows
 whose \code{pos_eligibility} includes SP, RP or P are pitchers. Each row is
 scored on one side, at its first eligible position there: a single
@@ -93,12 +94,12 @@ Computes per-player, per-category z-scores above the within-position average
 for rotisserie baseball projection data. The anchor is the mean of the
 rostered players at the position: a player at that mean gets \code{total_zaa = 0}.
 
-Rate stats (ERA, WHIP, AVG, and the rest of \code{\link[=rate_stat_formulas]{rate_stat_formulas()}}) receive a
+Rate stats (ERA, WHIP, AVG, and the rest of \code{\link[=rate_stat_denominators]{rate_stat_denominators()}}) receive a
 two-step volume-weighted treatment: a raw z-score is computed from the
 unweighted mean and SD, then multiplied by the player's volume statistic
-(IP for ERA/WHIP-family; AB for AVG) and re-standardized using the
+(such as IP for ERA, AB for AVG or PA for OBP) and re-standardized using the
 population SD of those volume-weighted values within the pool. A rate stat
-outside \code{\link[=rate_stat_denominators]{rate_stat_denominators()}} is treated this way only when \code{replacement}
+outside that lookup is treated this way only when \code{replacement}
 was built with \code{rate_denominators} for it; otherwise it counts as a counting
 stat.
 

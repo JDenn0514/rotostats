@@ -17,16 +17,19 @@ their denominator column (e.g., \code{ERA -> "IP"}, \code{AVG -> "AB"}). Supply
 }
 \details{
 The built-in lookup covers all standard rotisserie rate stats and is shared
-by \code{\link[=replacement_level]{replacement_level()}}, \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}}, and \code{\link[=pvm]{pvm()}}. A scored category
-that is not in the lookup is treated as a counting stat (simple mean);
-supply \code{rate_denominators = c(MyStat = "PA")} to \code{\link[=replacement_level]{replacement_level()}} to
-have its replacement line volume-weighted. \code{SVHD} and \code{QS} are listed for
-reference but are season totals and are never volume-weighted.
+by \code{\link[=replacement_level]{replacement_level()}}, \code{\link[=replacement_from_prices]{replacement_from_prices()}}, \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}}, and
+\code{\link[=pvm]{pvm()}}. A scored category that is not in the lookup is treated as a counting
+stat; supply \code{rate_denominators = c(MyStat = "PA")} to \code{\link[=replacement_level]{replacement_level()}}
+to have it weighted by volume there and in the functions that use the result.
+For pitchers, the bare names \verb{K\%} and \verb{BB\%} use \code{TBF} instead of \code{PA}.
+\code{SVHD} and \code{QS} are listed for reference but are season totals. They are not
+volume-weighted unless \code{rate_denominators} names them.
 }
 \examples{
 rate_stat_denominators()
 
 }
 \seealso{
-\code{\link[=replacement_level]{replacement_level()}}, \link{default_replacement_params}
+\code{\link[=replacement_level]{replacement_level()}}, \link{default_replacement_params},
+\code{\link[=rate_stat_formulas]{rate_stat_formulas()}} for the formulas \code{\link[=sgp]{sgp()}} and \code{\link[=par]{par()}} use
 }

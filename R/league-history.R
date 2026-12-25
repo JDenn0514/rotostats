@@ -13,7 +13,8 @@
 #' @description
 #' Builds a validated S3 list that holds team-season category totals and,
 #' optionally, historical auction prices. Passed as `league_history` to
-#' [sgp_denominators()] and `replacement_level()`. Construct once and reuse.
+#' [sgp_denominators()], [sgp()], [par()] and [replacement_level()]. Construct
+#' once and reuse.
 #'
 #' Holds only historical data. Window and exclusion choices remain as
 #' arguments on the consumer (`exclude_years`, `outlier_filter`, `years`).

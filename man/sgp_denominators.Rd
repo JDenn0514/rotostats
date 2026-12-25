@@ -32,7 +32,8 @@ playing-time columns \code{IP}, \code{AB}, \code{PA} and \code{TBF}, which \code
 the same history, are never inferred as categories.}
 
 \item{scoring_categories}{Character vector of category column names, or
-\code{NULL} (default) to infer from \code{league_history$team_season}. Explicit
+\code{NULL} (default) to take the categories of \code{config}, or without a \code{config}
+to infer them from \code{league_history$team_season}. Explicit
 specification suppresses the inference message and is recommended for
 production use.}
 
@@ -98,8 +99,9 @@ disables all direction flips (bypasses all three layers).}
 
 \item{config}{Optional \code{\link{league_config}} object from \code{\link[=league_config]{league_config()}}.
 When non-NULL, \code{config$inverse_categories} is consulted as Layer-2
-fallback when \code{inverse_categories} is \code{NULL}. No other fields of \code{config}
-are used in this function. Default \code{NULL}.}
+fallback when \code{inverse_categories} is \code{NULL}. Its batting and pitcher
+categories are used when \code{scoring_categories} is \code{NULL}. No other fields of
+\code{config} are used in this function. Default \code{NULL}.}
 
 \item{rate_conversion}{Character. One of \code{"blended_pool"} (default) or
 \code{"fixed_baseline"}. The \code{"fixed_baseline"} path requires \code{league_history}
@@ -169,8 +171,10 @@ calibrated from your league's history.
 category-year. Standings position is the direction-aware rank (1 = last
 place, \code{n} = first place). For inverse categories (ERA, WHIP) the rank is
 flipped — \code{n + 1 - rank(total)} — so that lower totals receive higher
-rank numbers and the OLS slope is negative. The denominator is
-\verb{1 / |weighted_mean_slope|}.
+rank numbers and the OLS slope is negative. When \code{team_season} has a column of
+standings points for the category, named \verb{<CAT>_PTS} (e.g. \code{HR_PTS}), those
+points replace the rank, and teams without points are left out. The
+denominator is \verb{1 / |weighted_mean_slope|}.
 
 \strong{\code{"gap"}}: Mean of adjacent gaps between sorted totals,
 \code{mean(diff(sort(totals)))}, equivalent to \code{range / (n - 1)}. No rank
@@ -217,9 +221,6 @@ length(denoms)                   # integer
 
 \subsection{Dependency notes}{
 
-The \code{league_history()} constructor is not yet implemented. A plain list with
-a \verb{$team_season} data.frame is accepted as a duck-type fallback.
-
 \code{convert_rate_stats()} is a stub only. The
 \code{rate_conversion = "fixed_baseline"} path aborts with
 \code{rotostats_error_not_implemented}.
@@ -236,14 +237,12 @@ when a structural break in the game environment is suspected but not
 confirmed. Intermediate MSE under both stable and break DGPs.
 \item \strong{\code{exp_decay(0.7)}} — strong decay. Use when a within-year dispersion
 break is known or expected (e.g., rule changes that materially alter
-category spread). Validated in the Q4 Monte Carlo study
-(see \code{runs/sgp-denom-dgpb-rerun-2026-04-17}): under a 2.5x sigma-shift
-DGP, \code{exp_decay(0.7)} achieved a 71\% MSE reduction versus flat weighting.
+category spread). In a simulation where the spread shifted by a factor of
+2.5, \code{exp_decay(0.7)} reduced MSE by 71\% versus flat weighting.
 }
 
 For categories where a break year is known, the per-category override
-combines a year cutoff with strong decay; for example, the Q7 validation
-showed that
+combines a year cutoff with strong decay; for example, in a simulation
 \code{category_spec = cal_spec(SB = cal(years = after(2005), weights = exp_decay(0.7)))}
 reduced SB MSE by 93.5\% relative to the flat baseline while HR MSE changed
 by less than 1\%, confirming that overrides are isolated to the target

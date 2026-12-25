@@ -178,12 +178,12 @@
 #' for rotisserie baseball projection data. The anchor is the mean of the
 #' rostered players at the position: a player at that mean gets `total_zaa = 0`.
 #'
-#' Rate stats (ERA, WHIP, AVG, and the rest of [rate_stat_formulas()]) receive a
+#' Rate stats (ERA, WHIP, AVG, and the rest of [rate_stat_denominators()]) receive a
 #' two-step volume-weighted treatment: a raw z-score is computed from the
 #' unweighted mean and SD, then multiplied by the player's volume statistic
-#' (IP for ERA/WHIP-family; AB for AVG) and re-standardized using the
+#' (such as IP for ERA, AB for AVG or PA for OBP) and re-standardized using the
 #' population SD of those volume-weighted values within the pool. A rate stat
-#' outside [rate_stat_denominators()] is treated this way only when `replacement`
+#' outside that lookup is treated this way only when `replacement`
 #' was built with `rate_denominators` for it; otherwise it counts as a counting
 #' stat.
 #'
@@ -208,8 +208,9 @@
 #' the category is `NA` for the whole pool.
 #'
 #' @param stats A data frame of full-season projected or actual statistics.
-#'   Must include all `config$categories` columns and, when ERA, WHIP, or AVG
-#'   are scored, `IP` and `AB` as full-season totals. Optional `player_type`
+#'   Must include all `config$categories` columns and, for each scored rate stat,
+#'   its volume column ([rate_stat_denominators()]) as a full-season total.
+#'   Optional `player_type`
 #'   (`"batter"` / `"pitcher"`) sets the side of each row; without it, rows
 #'   whose `pos_eligibility` includes SP, RP or P are pitchers. Each row is
 #'   scored on one side, at its first eligible position there: a single

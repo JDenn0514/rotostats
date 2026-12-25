@@ -109,10 +109,19 @@
 #'
 #' ## `total_sgp`
 #'
-#' `total_sgp` is `rowSums()` across all `sgp_<CAT>` columns with
-#' `na.rm = FALSE`: any player with a missing per-category SGP also has a
-#' missing `total_sgp`.  This surfaces data quality issues rather than hiding
-#' them in a partial sum.
+#' `total_sgp` is the sum of the player's `sgp_<CAT>` values. Missing values are
+#' skipped, so a missing category adds nothing and `total_sgp` is never `NA`.
+#' Look at the `sgp_<CAT>` columns to see which categories a total leaves out.
+#'
+#' ## Missing values
+#'
+#' `sgp_<CAT>` is `NA` when
+#' * the category belongs to the other side;
+#' * the player has no value for the stat, which gives no warning;
+#' * the stat is a rate and the player has 0 or missing playing time
+#'   (`rotostats_warning_zero_playing_time`); or
+#' * `projections` has no column for the stat. The category is then `NA` for
+#'   everyone (`rotostats_warning_missing_category_column`).
 #'
 #' ## Validation order
 #'
@@ -146,11 +155,12 @@
 #' `sgp()` consumes the output of [sgp_denominators()].  See that function for
 #' how denominators are calibrated from historical team-season standings data.
 #'
-#' @param projections A data frame with one row per player. Must include a
-#'   column for each scored category in `names(denominators)`, plus `IP` (for
-#'   ERA/WHIP pool construction) and `AB` (for AVG pool construction) when
-#'   those rate stats are scored. Column names are normalized to uppercase at
-#'   entry; no message is emitted for the normalization.
+#' @param projections A data frame with one row per player. Should include a
+#'   column for each scored category in `names(denominators)`. Must include the
+#'   playing-time column behind each scored rate stat, such as `IP` for ERA, `AB`
+#'   for AVG or `PA` for OBP (the `denominator_col` in [rate_stat_formulas()]).
+#'   OPS needs `OBP`, `SLG`, `PA` and `AB`. Column names are matched in any letter
+#'   case.
 #'   Optional `player_type` (`"batter"`, `"pitcher"` or `"two_way"`, any letter
 #'   case) sets the side each row is scored on; `"two_way"` rows are scored on
 #'   both. Without it, rows whose `pos_eligibility` includes SP, RP or P are
@@ -163,9 +173,9 @@
 #'   the `rate_conversion` argument when `rate_conversion = "blended_pool"`.
 #' @param league_history A `league_history` S3 object (see [league_history()])
 #'   or a duck-typed list with a `$team_season` data frame.  Required when
-#'   `rate_conversion = "blended_pool"`.  `$team_season` must contain `IP` and
-#'   `AB` columns alongside the rate-stat columns so that IP- and AB-weighted
-#'   baseline means can be computed.
+#'   `rate_conversion = "blended_pool"`.  `$team_season` must always contain `IP`
+#'   and `AB`, and for each scored rate stat except OPS a column for the stat and
+#'   one for its playing time, from which the baseline is computed.
 #' @param rate_conversion Character scalar.  One of `"blended_pool"` (default),
 #'   `"fixed_baseline"`, `"per_player"`, `"universal_constants"`, or
 #'   `"team_ip_normalized"`.  The last three abort with
@@ -196,8 +206,8 @@
 #'   in the shape returned by [rate_stat_formulas()], or `NULL` (the default)
 #'   to use the package registry. When supplied, the user list **fully
 #'   replaces** the package default — every rate stat the league scores must
-#'   have an entry. This is symmetric with [sgp_denominators()]'s
-#'   `inverse_categories` argument. A scored rate stat with no matching
+#'   have an entry here or in `rate_denominators`. This is symmetric with
+#'   [sgp_denominators()]'s `inverse_categories` argument. A scored rate stat with no matching
 #'   registry entry aborts with `rotostats_error_unknown_rate_stat_formula`;
 #'   a malformed override aborts with `rotostats_error_invalid_rate_stat_formula`.
 #' @param rate_denominators Named character vector or `NULL` (the default).

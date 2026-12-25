@@ -35,10 +35,11 @@ replacement_level(
 \arguments{
 \item{projections}{A data frame with one row per projected player.
 Required columns: \code{player_id}, \code{player_name}, \code{pos_eligibility},
-\code{team}, \code{league}, plus one column per scored category in \code{config$categories}.
-Pitcher rows require \code{IP}; batter rows require \code{AB} when \code{AVG}, \code{OBP}, or
-\code{SLG} is a scored category.  Column names are normalized to uppercase at
-entry (no message emitted).  \code{pos_eligibility} is pipe-delimited
+\code{league}, plus one column per scored category in \code{config$categories}.  Also
+\code{IP} when pitcher categories are scored, \code{AB} when a batter rate stat is
+scored, and the volume column behind each scored rate stat, such as \code{PA} for
+\code{OBP} (\code{\link[=rate_stat_denominators]{rate_stat_denominators()}}).  Column names are matched in any letter
+case.  \code{pos_eligibility} is pipe-delimited
 (\code{"C"}, \code{"1B|3B"}, \code{"SP|RP"}); commas and slashes are converted to pipes.
 The first entry is the primary position.
 \code{league} must be \code{"AL"} or \code{"NL"}.  Rows with no league (\code{NA} or blank),
@@ -135,7 +136,7 @@ weight the stat by the same volume column.  Also passed to \code{\link[=sgp]{sgp
 for its volume.}
 
 \item{league_history}{A \code{league_history} object from \code{league_history()}
-or \code{NULL}.  Passed to \code{\link[=sgp]{sgp()}} when \code{sort_by = "sgp"}.  With
+or \code{NULL}.  Required when \code{sort_by = "sgp"}, which passes it to \code{\link[=sgp]{sgp()}}.  With
 \code{verbose = TRUE}, also used to warn when the projections' team IP or AB is
 far from the league's past seasons, or when names in its \code{prices} are not in
 \code{projections}.}
@@ -180,7 +181,7 @@ verbose-gated warnings.  Default \code{FALSE}.}
 \value{
 A named list with elements:
 \describe{
-\item{\code{replacement_stats}}{data.frame — one row per position (positions
+\item{\code{replacement_stats}}{Tibble with one row per position (positions
 with \code{roster_slots > 0}, plus SP and RP).  Columns: \code{position},
 one column per scored category, the volume columns behind the scored
 rate stats (\code{IP} for pitcher rows; \code{AB}, \code{PA}, \code{TBF}, \code{BB} as
@@ -189,7 +190,7 @@ is scored, \code{n_band_players}, \code{cliff_detected}.}
 \item{\code{positional_adjustments}}{Named numeric vector of scarcity
 premiums by position; positive means scarce.  \code{NULL} when
 \code{positional_adjustment_method = "sgp"} and \code{max_iter = 1}.}
-\item{\code{cliff_metric}}{data.frame — one row per position with columns
+\item{\code{cliff_metric}}{Tibble with one row per position and columns
 \code{position}, \code{cliff_detected}, \code{cliff_location}, \code{cliff_magnitude},
 \code{swingman}, \code{n_band_players}.  With the players below the boundary
 sorted best to worst on the cliff stat, \code{cliff_location} is the place of
@@ -197,8 +198,8 @@ the first one below the cliff.  \code{cliff_magnitude} is the size of the
 gap in units of the stat, for every \code{cliff_method}.}
 \item{\code{two_way_players}}{Character vector of \code{player_id}s with PAR > 0
 in both batter and pitcher roles.}
-\item{\code{pool_diagnostics}}{List with \code{position_sd_ratio}: named numeric
-vector of within-position SD / global SD per scored category.  SP and
+\item{\code{pool_diagnostics}}{List with \code{position_sd_ratio}: a list by
+position of within-position SD / global SD per scored category.  SP and
 RP each use the pitchers in that role.}
 \item{\code{method}}{\code{"boundary_band"}.}
 \item{\code{params}}{Named list — convergence info, band/cliff settings,
@@ -221,16 +222,16 @@ lines change any more.  When the assignments repeat in a cycle instead,
 Computes per-position replacement-level stat lines that serve as the
 zero-dollar baseline for PAR (Points Above Replacement) — the direct
 analog of WAR in rotisserie auction valuation.  A player who projects to
-exactly replacement level at their position has \$0 value; positive PAR
+exactly replacement level at their position has $0 value; positive PAR
 drives auction dollar values.
 
 The roster boundary at each position is the player at rank
 \verb{n_teams × roster_slots[pos]} in the sorted projection pool.  A symmetric
 boundary band of ±K players around the boundary smooths cliff effects from
-individual projection outliers.  Cliff detection truncates the band at
-genuine talent gaps.  An internal iteration loop (controlled by
-\code{max_iter} and \code{tol}) resolves the circularity between player ranking and
-replacement level when \code{sort_by = "sgp"} or \code{multi_pos = "highest_par"}.
+individual projection outliers.  Cliff detection can truncate the band at a
+large talent gap; it does not run with the default settings.  Rankings,
+position assignments and replacement lines depend on one another, so the
+calculation is repeated until they settle (see \code{max_iter} and \code{tol}).
 }
 \section{Not available yet}{
 
