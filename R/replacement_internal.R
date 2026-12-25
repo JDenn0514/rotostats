@@ -649,25 +649,13 @@ infer_pitcher_roles <- function(projections, sp_ip_threshold) {
 # Resolve a player row's seed position to a label that matches a key in
 # `replacement_stats`.
 #
-# Preserves the legacy first-position-wins seed behavior in all cases
-# EXCEPT the DH-only-in-no-DH-league corner case, which is the one Bug C
-# targets. Legacy behavior is preserved deliberately so that seed-dependent
-# convergence paths (and the tests seeded against them) keep their prior
-# numerical outcomes.
-#
-# Pipeline:
-#   1. Split POS_ELIGIBILITY on "|" and take the first element as the
-#      legacy primary.
-#   2. If the primary is NOT "DH", return it unchanged — this covers every
-#      batter whose first eligibility is a real positional slot (even if it
-#      is inactive in this league, e.g. "3B|1B" in a C/1B/OF league) and
-#      every pitcher row ("SP", "RP", "P").
-#   3. If "DH" is itself an active batter slot, return "DH" — the league
-#      actually has a DH bucket and the label matches replacement_stats.
-#   4. Otherwise the player is DH-only (or "DH|…") in a league without a
-#      DH slot. Prefer another listed eligibility that IS active, and fall
-#      back to the least-scarce active batter position (most roster slots)
-#      so the seed always lands on a key in replacement_stats.
+# The first listed position that has a slot in this league wins, so a "3B|1B"
+# player is a 1B where there is no 3B slot. When none of the listed positions
+# has a slot:
+#   - a DH goes to the least scarce batter position (most roster slots), so the
+#     seed is a key in replacement_stats;
+#   - any other row keeps its first position. This covers pitcher rows ("SP",
+#     "RP", "P"), whose role is set by the caller.
 #
 # Args:
 #   pos_elig           character scalar ("DH", "DH|OF", "1B|3B", "P", ...)
@@ -681,16 +669,12 @@ resolve_seed_pos <- function(pos_elig, active_batter_pos, roster_slots) {
   parts <- strsplit(pos_elig, "|", fixed = TRUE)[[1]]
   first <- parts[1L]
 
-  # Legacy path: preserve first-position-wins unless the primary is DH in
-  # a league without a DH slot.
-  if (!identical(first, "DH") || "DH" %in% active_batter_pos) {
-    return(first)
+  active <- intersect(parts, active_batter_pos)
+  if (length(active) > 0L) {
+    return(active[1L])
   }
-
-  # DH-only-in-no-DH-league corner case — prefer another active eligibility.
-  other_active <- intersect(parts[-1L], active_batter_pos)
-  if (length(other_active) > 0L) {
-    return(other_active[1L])
+  if (!identical(first, "DH")) {
+    return(first)
   }
 
   hit_slots <- roster_slots[names(roster_slots) %in% active_batter_pos]
@@ -744,6 +728,46 @@ compute_band_indices <- function(n_rostered_pos, pool_size, K) {
     band_lower = band_lower,
     B_all = c(band_upper, band_lower)
   )
+}
+
+# ---------------------------------------------------------------------------
+
+# boundary_band()
+# Players averaged into one position's replacement line: the band around the
+# roster boundary, cut short where a cliff is detected.
+#
+# Args:
+#   rows         integer row indices of the players at the position
+#   score        numeric ranking score, one per projection row
+#   n_rostered   integer, players rostered at the position
+#   K            integer, requested band half-width
+#   cliff_vals   numeric, the stat used for cliff detection, one per projection
+#                row; NULL when there is none
+#   cliff_args   list of the remaining detect_cliff() arguments
+#
+# Returns: list(rows, cliff, full_rows): row indices in the band, the
+# detect_cliff() result, and the band before truncation
+
+#' @noRd
+boundary_band <- function(rows, score, n_rostered, K, cliff_vals, cliff_args) {
+  sorted <- rows[order(score[rows], decreasing = TRUE, na.last = TRUE)]
+  band <- compute_band_indices(n_rostered, length(sorted), K)
+  upper <- sorted[band$band_upper]
+  lower <- sorted[band$band_lower]
+
+  cliff <- do.call(detect_cliff, c(
+    list(
+      B_lower_values = as.numeric(cliff_vals[lower]),
+      band_all_values = as.numeric(cliff_vals[c(upper, lower)])
+    ),
+    cliff_args
+  ))
+  kept <- if (cliff$cliff_detected && !is.na(cliff$cliff_location)) {
+    lower[seq_len(cliff$cliff_location - 1L)]
+  } else {
+    lower
+  }
+  list(rows = c(upper, kept), cliff = cliff, full_rows = c(upper, lower))
 }
 
 # ---------------------------------------------------------------------------
@@ -951,6 +975,60 @@ rate_contribution <- function(rate, volume, baseline, in_pool) {
 
 # ---------------------------------------------------------------------------
 
+# Row indices of the ranking pool: the pool_size + K players with the most
+# playing time.
+#' @noRd
+ranking_pool <- function(projections, pool_size, K, order_col) {
+  n <- nrow(projections)
+  order_vals <- if (order_col %in% names(projections)) {
+    projections[[order_col]]
+  } else {
+    rep(0, n)
+  }
+  order(order_vals, decreasing = TRUE)[seq_len(min(n, pool_size + K))]
+}
+
+# Standard deviation used to scale a category; 1 when it is zero or undefined.
+#' @noRd
+pool_sd <- function(x) {
+  sg <- stats::sd(x, na.rm = TRUE)
+  if (is.na(sg) || sg == 0) 1.0 else sg
+}
+
+# ---------------------------------------------------------------------------
+
+# category_scales()
+# Size of one z-score unit in each category: the ranking pool's standard
+# deviation, in stat units for counting stats and in volume-weighted
+# contribution for rate stats. Dividing by it lets categories be added up.
+# Computed once, against the pool's mean rates, so it is the same on every pass.
+#
+# Args: as for compute_pool_zscores()
+# Returns: named numeric vector, one element per scored category
+
+#' @noRd
+category_scales <- function(
+  projections,
+  pool_size,
+  scored_cats,
+  K,
+  order_col,
+  rate_vols
+) {
+  in_pool <- ranking_pool(projections, pool_size, K, order_col)
+  vapply(scored_cats, function(cat) {
+    vals <- projections[[cat]]
+    if (cat %in% names(rate_vols)) {
+      vals <- rate_contribution(
+        vals, projections[[rate_vols[[cat]]]], NULL, in_pool
+      )
+    }
+    pool_sd(vals[in_pool])
+  }, numeric(1L))
+}
+
+# ---------------------------------------------------------------------------
+
 # compute_pool_zscores()
 # Compute z-scores within the unified batter or pitcher pool.
 #
@@ -989,15 +1067,7 @@ compute_pool_zscores <- function(
   if (length(scored_cats) == 0L) {
     return(rep(0, n))
   }
-  extended_pool <- min(n, pool_size + K)
-
-  order_vals <- if (order_col %in% names(projections)) {
-    projections[[order_col]]
-  } else {
-    rep(0, n)
-  }
-  pool_order <- order(order_vals, decreasing = TRUE)
-  in_pool <- pool_order[seq_len(extended_pool)]
+  in_pool <- ranking_pool(projections, pool_size, K, order_col)
 
   z_matrix <- matrix(0.0, nrow = n, ncol = length(scored_cats))
   colnames(z_matrix) <- scored_cats
@@ -1018,10 +1088,7 @@ compute_pool_zscores <- function(
 
     pool_vals <- all_vals[in_pool]
     mu <- mean(pool_vals, na.rm = TRUE)
-    sg <- stats::sd(pool_vals, na.rm = TRUE)
-    if (is.na(sg) || sg == 0) {
-      sg <- 1.0
-    }
+    sg <- pool_sd(pool_vals)
 
     z <- (all_vals - mu) / sg
 
@@ -1131,38 +1198,165 @@ assert_zero_sum <- function(
 # ---------------------------------------------------------------------------
 
 # compute_par_at_pos()
-# Compute a simple composite PAR for a player at a candidate position.
+# Composite PAR of players at a candidate position, on a scale that is common to
+# all categories: each category's difference from the replacement line is
+# divided by `scales`. Rate stats count as (rate - replacement rate) x volume.
 #
 # Args:
-#   player_row    one-row data.frame (player stats, uppercase cols)
+#   player_rows   data.frame (player stats, uppercase cols), one row per player
 #   repl_row      one-row data.frame (replacement stats for pos)
 #   scored_cats   character vector of categories
 #   inverse_cats  character vector — lower-is-better categories
+#   rate_vols     named character vector — rate stat -> volume column
+#   scales        named numeric vector from category_scales(); NULL for raw units
 #
-# Returns: numeric scalar (sum of per-category signed differences)
+# Returns: numeric vector, one per player (sum of per-category signed
+# differences; a category missing for the player or the line adds 0)
 
 #' @noRd
-compute_par_at_pos <- function(player_row, repl_row, scored_cats, inverse_cats) {
-  inverse_cats <- intersect(scored_cats, inverse_cats)
-  normal_cats <- setdiff(scored_cats, inverse_cats)
+compute_par_at_pos <- function(
+  player_rows,
+  repl_row,
+  scored_cats,
+  inverse_cats,
+  rate_vols = character(0L),
+  scales = NULL
+) {
+  total <- numeric(nrow(player_rows))
+  for (cat in scored_cats) {
+    value <- player_rows[[cat]]
+    repl <- as.numeric(repl_row[[cat]])
+    gain <- if (cat %in% names(rate_vols)) {
+      rate_contribution(
+        value, player_rows[[rate_vols[[cat]]]], rep(repl, length(value)),
+        in_pool = integer(0L)
+      )
+    } else {
+      value - repl
+    }
+    if (cat %in% inverse_cats) {
+      gain <- -gain
+    }
+    if (!is.null(scales)) {
+      gain <- gain / scales[[cat]]
+    }
+    gain[is.na(gain)] <- 0
+    total <- total + gain
+  }
+  total
+}
 
-  par_normal <- if (length(normal_cats) > 0L) {
-    p_vals <- as.numeric(player_row[1, normal_cats, drop = TRUE])
-    r_vals <- as.numeric(repl_row[1, normal_cats, drop = TRUE])
-    sum(p_vals - r_vals, na.rm = TRUE)
-  } else {
-    0.0
+# ---------------------------------------------------------------------------
+
+# reassign_positions()
+# Move multi-eligible batters to the position where their PAR is highest.
+#
+# Players move one at a time, and both replacement lines are updated after each
+# move. Every category raises PAR where the replacement line is lower, so moving
+# everyone at once would send them all to the same position and back again on the
+# next pass.
+#
+# A player moves only when:
+#   - PAR at the new position, with the player counted there, is higher than PAR
+#     at the current one; and
+#   - the current position still has enough players to fill its roster spots.
+#
+# Args:
+#   assignments   character vector, current position of each projection row
+#   eligible      list, one per row: active batter positions the row may play;
+#                 rows with fewer than two never move
+#   projections   data.frame (uppercase column names)
+#   score         numeric ranking score, one per row
+#   n_rostered    named integer vector, players rostered at each batter position
+#   par_args      list of scored_cats, inverse_cats, rate_vols and scales for
+#                 compute_par_at_pos()
+#   K, cliff_vals, cliff_args  as for boundary_band()
+#
+# Returns: `assignments` with the moves applied
+
+#' @noRd
+reassign_positions <- function(
+  assignments,
+  eligible,
+  projections,
+  score,
+  n_rostered,
+  par_args,
+  K,
+  cliff_vals,
+  cliff_args
+) {
+  movers <- which(lengths(eligible) > 1L)
+  if (length(movers) == 0L) {
+    return(assignments)
+  }
+  stats_needed <- unique(c(par_args$scored_cats, par_args$rate_vols))
+  projections <- projections[, stats_needed, drop = FALSE]
+  mover_stats <- projections[movers, , drop = FALSE]
+  positions <- names(n_rostered)
+
+  # PAR of the given players against the line formed by the players in `rows`
+  par_against <- function(players, rows, pos) {
+    if (length(rows) == 0L) {
+      return(rep(-Inf, nrow(players))) # no replacement line to compare with
+    }
+    band <- boundary_band(
+      rows, score, n_rostered[[pos]], K, cliff_vals, cliff_args
+    )$rows
+    line <- compute_replacement_stat_line(
+      projections[band, , drop = FALSE],
+      par_args$scored_cats, par_args$rate_vols, character(0L)
+    )
+    do.call(compute_par_at_pos, c(list(players, as.list(line)), par_args))
   }
 
-  par_inverse <- if (length(inverse_cats) > 0L) {
-    p_vals <- as.numeric(player_row[1, inverse_cats, drop = TRUE])
-    r_vals <- as.numeric(repl_row[1, inverse_cats, drop = TRUE])
-    sum(r_vals - p_vals, na.rm = TRUE)
-  } else {
-    0.0
+  # PAR of each mover (row) at each position (column); -Inf where not eligible
+  can_play <- t(vapply(
+    eligible[movers], function(e) positions %in% e, logical(length(positions))
+  ))
+  par_at <- function(pos) {
+    out <- par_against(mover_stats, which(assignments %in% pos), pos)
+    out[!can_play[, match(pos, positions)]] <- -Inf
+    out
   }
+  par <- vapply(positions, par_at, numeric(length(movers)))
+  dim(par) <- c(length(movers), length(positions))
 
-  par_normal + par_inverse
+  # The limit only stops a loop among near-ties; the caller detects such cycles
+  for (step in seq_len(10L * length(movers))) {
+    current <- match(assignments[movers], positions)
+    par_now <- par[cbind(seq_along(movers), current)]
+    par_now[is.na(current)] <- -Inf
+    n_at <- tabulate(match(assignments, positions), length(positions))
+    can_leave <- is.na(current) | (n_at > n_rostered)[current]
+
+    gain <- par - par_now
+    gain[is.nan(gain) | !can_leave[row(gain)]] <- -Inf # NaN: -Inf at both
+    options <- which(gain > 0)
+    options <- options[order(gain[options], decreasing = TRUE)]
+
+    moved <- FALSE
+    for (opt in options) {
+      m <- row(gain)[opt]
+      to <- positions[col(gain)[opt]]
+      i <- movers[m]
+      with_player <- sort(c(which(assignments %in% to), i))
+      par_after <- par_against(mover_stats[m, , drop = FALSE], with_player, to)
+      if (par_after - par_now[m] > 1e-9) {
+        from <- assignments[[i]]
+        assignments[[i]] <- to
+        for (pos in intersect(c(from, to), positions)) {
+          par[, match(pos, positions)] <- par_at(pos)
+        }
+        moved <- TRUE
+        break
+      }
+    }
+    if (!moved) {
+      break
+    }
+  }
+  assignments
 }
 
 # ---------------------------------------------------------------------------

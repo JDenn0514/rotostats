@@ -101,16 +101,22 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   `league_history$prices` when `is_keeper` column is absent.
 #' @param multi_pos Character scalar.  `"highest_par"` (default), `"primary"`,
 #'   `"all"`, or `"custom"`.  Controls multi-eligible position assignment.
+#'   `"highest_par"` moves a multi-eligible batter to the position where the
+#'   player is worth most over replacement.  Categories are added up in z-score
+#'   units, with rate stats weighted by volume, for either `sort_by`.  A move
+#'   that would leave a position with too few players for its roster spots is not
+#'   made.  `"primary"` uses the first listed position that has a slot in the
+#'   league.
 #' @param position_assignments Named character vector (`player_id` → position)
 #'   or `NULL` (default).  Starting positions; `multi_pos = "custom"` keeps them
-#'   unchanged.
+#'   unchanged.  With `"highest_par"`, a batter with only one eligible position
+#'   that has a slot is always assigned to it.
 #' @param replacement_params Named list.  Override specific entries of
 #'   `default_replacement_params` (e.g., `list(band_width_K = 2L)`).
 #'   `cycle_history_window` (integer, default 5L): depth of the rolling
-#'   assignment-hash history window used to detect higher-order convergence
-#'   cycles (periods 2 through N) in the `multi_pos = "highest_par"` loop.
-#'   Increase if you observe non-convergence in pools with many near-boundary
-#'   multi-eligible players.
+#'   assignment-hash history window used to detect assignments that repeat
+#'   without settling (cycles of 2 through N passes) in the
+#'   `multi_pos = "highest_par"` loop.  Longer cycles run until `max_iter`.
 #' @param max_iter Positive integer.  Maximum convergence passes (default `25L`).
 #' @param tol Numeric.  Convergence tolerance in SGP units (default `0.01`).
 #' @param verbose Logical.  If `TRUE`, emit diagnostic messages and
@@ -141,7 +147,13 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`
 #'   (one per projection row), `rostered` (logical, one per row: inside the
 #'   league's roster spots, combo slots included), `converged`, `iterations`,
-#'   `delta`.
+#'   `delta`, `cycle_detected`.
+#'
+#'   `converged` is `TRUE` only when neither the assignments nor the replacement
+#'   lines change any more.  When the assignments repeat in a cycle instead,
+#'   `cycle_detected` is `TRUE`, `converged` is `FALSE`, and a warning of class
+#'   `rotostats_warning_assignment_cycle` is given.  The replacement lines,
+#'   `position_assignments` and `rostered` always come from the same pass.
 #'
 #' @seealso `replacement_from_prices()`, `default_replacement_params`,
 #'   `rate_stat_denominators()`, `league_config()`, `sgp_denominators()`
@@ -558,12 +570,55 @@ replacement_level <- function(
     )
   }
 
+  # Active batter positions each batter row may play; empty for pitcher rows
+  eligible_pos <- lapply(
+    strsplit(projections$POS_ELIGIBILITY, "|", fixed = TRUE),
+    intersect, active_batter_pos
+  )
+  eligible_pos[is_pitcher] <- list(character(0L))
+
+  # A player with one active position has nothing to choose, whatever the caller
+  # started with ("custom" keeps the caller's assignments as they are)
+  if (multi_pos == "highest_par") {
+    one_pos <- lengths(eligible_pos) == 1L
+    current_assignments[one_pos] <- unlist(eligible_pos[one_pos])
+  }
+
   # -------------------------------------------------------------------------
   # §5.5  Iteration loop
   # -------------------------------------------------------------------------
+  batter_rows <- which(!is_pitcher)
+  pitcher_rows_idx <- which(is_pitcher)
+  order_col_h <- if ("AB" %in% names(projections)) "AB" else cats_upper[1]
+  order_col_p <- "IP"
+
+  # Positions are compared in z-score units, for either `sort_by`
+  par_scales <- list(
+    batter = category_scales(
+      projections[batter_rows, , drop = FALSE],
+      pool_size_b, batting_cats_upper, K, order_col_h, batter_rate_vols
+    ),
+    pitcher = category_scales(
+      projections[pitcher_rows_idx, , drop = FALSE],
+      pool_size_p, pitcher_cats_upper, K, order_col_p, pitcher_rate_vols
+    )
+  )
+
+  # Stat used for cliff detection on each side
+  cliff_cat_h <- if ("HR" %in% batting_cats_upper) "HR" else batting_cats_upper[1L]
+  cliff_cat_p <- if ("ERA" %in% pitcher_cats_upper) "ERA" else pitcher_cats_upper[1L]
+  cliff_vals_h <- if (!is.na(cliff_cat_h)) projections[[cliff_cat_h]]
+  cliff_vals_p <- if (!is.na(cliff_cat_p)) projections[[cliff_cat_p]]
+  cliff_args <- list(
+    cliff_method = cliff_method,
+    cliff_threshold = cliff_thr,
+    cliff_gap_ratio_threshold = cliff_gap_ratio_threshold,
+    cliff_min_n = params$cliff_min_n
+  )
+
   converged <- FALSE
+  cycle_detected <- FALSE
   pass <- 1L
-  old_assignments <- NULL
   assignment_hash_history <- character(0L) # rolling window of assignment hashes
   cycle_window <- params$cycle_history_window
   old_repl_stats_vec <- NULL
@@ -576,20 +631,9 @@ replacement_level <- function(
     # A. Sort players into position pools using current assignments
     # -----------------------------------------------------------------------
 
-    # Batter z-scores for sorting (pass 1 always uses z-scores)
-    batter_rows <- which(
-      projections$LEAGUE %in%
-        c("AL", "NL") &
-        !is_pitcher
-    )
-    pitcher_rows_idx <- which(is_pitcher)
-
     # Compute composite z-scores for batters and pitchers
     # Only recompute on pass 1 or when sort_by = "zscore"
     if (pass == 1L || sort_by == "zscore") {
-      order_col_h <- if ("AB" %in% names(projections)) "AB" else cats_upper[1]
-      order_col_p <- "IP"
-
       # Rate stats are ranked against the replacement line at each row's
       # position. Pass 1 has none and uses the pool mean instead.
       repl_rates <- if (!is.null(rate_baseline)) {
@@ -667,7 +711,6 @@ replacement_level <- function(
       }
 
       pos_indices <- which(pos_mask)
-      pos_composite <- composite_score[pos_mask]
 
       if (length(pos_indices) == 0L) {
         # No players at this position — create empty row
@@ -693,10 +736,6 @@ replacement_level <- function(
         next
       }
 
-      # Sort by composite score (descending = best first)
-      sorted_order <- order(pos_composite, decreasing = TRUE, na.last = TRUE)
-      sorted_indices <- pos_indices[sorted_order]
-
       n_rostered_pos <- if (is_pitcher_pos) {
         config$n_teams * pitcher_slots_named[pos]
       } else {
@@ -704,10 +743,10 @@ replacement_level <- function(
       }
 
       # Guard: pool must be at least n_rostered_pos
-      if (length(sorted_indices) < n_rostered_pos) {
+      if (length(pos_indices) < n_rostered_pos) {
         cli::cli_abort(
           c(
-            "Position {.val {pos}}: only {length(sorted_indices)} eligible players but {n_rostered_pos} need to be rostered.",
+            "Position {.val {pos}}: only {length(pos_indices)} eligible players but {n_rostered_pos} need to be rostered.",
             "i" = "Expand the player pool or adjust league configuration."
           ),
           class = "rotostats_error_pool_too_small",
@@ -715,70 +754,20 @@ replacement_level <- function(
         )
       }
 
-      # Compute band indices
-      band_info <- compute_band_indices(
-        n_rostered_pos,
-        length(sorted_indices),
-        K
+      # Boundary band, truncated at a cliff
+      band <- boundary_band(
+        rows = pos_indices,
+        score = composite_score,
+        n_rostered = n_rostered_pos,
+        K = K,
+        cliff_vals = if (is_pitcher_pos) cliff_vals_p else cliff_vals_h,
+        cliff_args = cliff_args
       )
-      K_eff <- band_info$K_eff
-      band_upper <- sorted_indices[band_info$band_upper]
-      band_lower <- sorted_indices[band_info$band_lower]
-      B_all <- c(band_upper, band_lower)
+      B_final <- band$rows
+      cliff_result <- band$cliff
 
       # Check for swingman in band
-      has_swingman <- any(swingman_flag[B_all])
-
-      # Cliff detection on B_lower for a primary stat
-      # Use the primary scoring stat for cliff detection
-      primary_cliff_cat <- if (is_pitcher_pos && "ERA" %in% pitcher_cats_upper) {
-        "ERA"
-      } else if (!is_pitcher_pos && "HR" %in% batting_cats_upper) {
-        "HR"
-      } else if (is_pitcher_pos) {
-        pitcher_cats_upper[1L]
-      } else {
-        batting_cats_upper[1L]
-      }
-
-      B_lower_vals <- if (
-        primary_cliff_cat %in% names(projections) && length(band_lower) > 0L
-      ) {
-        projections[[primary_cliff_cat]][band_lower]
-      } else {
-        numeric(0L)
-      }
-
-      B_all_vals <- if (primary_cliff_cat %in% names(projections)) {
-        projections[[primary_cliff_cat]][B_all]
-      } else {
-        numeric(0L)
-      }
-
-      cliff_result <- detect_cliff(
-        B_lower_values = B_lower_vals,
-        band_all_values = B_all_vals,
-        cliff_method = cliff_method,
-        cliff_threshold = cliff_thr,
-        cliff_gap_ratio_threshold = cliff_gap_ratio_threshold,
-        cliff_min_n = params$cliff_min_n
-      )
-
-      # If cliff detected, truncate band at j-1 in lower half
-      B_final <- if (
-        cliff_result$cliff_detected && !is.na(cliff_result$cliff_location)
-      ) {
-        j <- cliff_result$cliff_location
-        # Keep only band players up to b + j - 1 in the lower half
-        truncated_lower <- if (j > 1L) {
-          band_lower[seq_len(j - 1L)]
-        } else {
-          integer(0L)
-        }
-        c(band_upper, truncated_lower)
-      } else {
-        B_all
-      }
+      has_swingman <- any(swingman_flag[band$full_rows])
 
       # Verbose: swingman band ERA/WHIP shift check
       if (verbose && has_swingman && is_pitcher_pos) {
@@ -953,46 +942,24 @@ replacement_level <- function(
     new_assignments <- current_assignments
 
     if (multi_pos == "highest_par" && pass >= 2L) {
-      # For each multi-eligible player, assign to position with highest PAR
-      multi_eligible_mask <- grepl("\\|", projections$POS_ELIGIBILITY) &
-        !is_pitcher
-
-      for (i in which(multi_eligible_mask)) {
-        player_row <- projections[i, , drop = FALSE]
-        elig_pos <- strsplit(player_row$POS_ELIGIBILITY, "\\|")[[1]]
-        elig_batter <- setdiff(elig_pos, c("SP", "RP", "P"))
-        elig_batter <- intersect(elig_batter, active_batter_pos)
-
-        if (length(elig_batter) <= 1L) {
-          next
-        }
-
-        # Compute PAR at each eligible position
-        par_vals <- vapply(
-          elig_batter,
-          function(p) {
-            repl_row <- repl_stats_df[
-              repl_stats_df$position == p,
-              ,
-              drop = FALSE
-            ]
-            if (nrow(repl_row) == 0L) {
-              return(-Inf)
-            }
-            compute_par_at_pos(
-              player_row, repl_row, batting_cats_upper, inverse_cats
-            )
-          },
-          numeric(1L)
-        )
-
-        best_pos <- elig_batter[which.max(par_vals)]
-        new_assignments[i] <- best_pos
-      }
-    } else if (multi_pos == "primary") {
-      new_assignments <- seed_assignments
+      new_assignments[] <- reassign_positions(
+        assignments = unname(current_assignments),
+        eligible = eligible_pos,
+        projections = projections,
+        score = composite_score,
+        n_rostered = config$n_teams * config$roster_slots[active_batter_pos],
+        par_args = list(
+          scored_cats = batting_cats_upper,
+          inverse_cats = inverse_cats,
+          rate_vols = batter_rate_vols,
+          scales = par_scales$batter
+        ),
+        K = K,
+        cliff_vals = cliff_vals_h,
+        cliff_args = cliff_args
+      )
     }
-    # multi_pos = "custom": keep the caller's assignments unchanged
+    # "primary" keeps the seed and "custom" the caller's assignments
 
     # -----------------------------------------------------------------------
     # H. Convergence check
@@ -1007,12 +974,7 @@ replacement_level <- function(
     )
     new_repl_stats_vec <- as.numeric(new_repl_stats_vec)
 
-    assignments_converged <- !is.null(old_assignments) &&
-      length(new_assignments) == length(old_assignments) &&
-      all(
-        new_assignments == old_assignments,
-        na.rm = TRUE
-      )
+    assignments_stable <- identical(new_assignments, current_assignments)
 
     stats_converged <- !is.null(old_repl_stats_vec) &&
       length(new_repl_stats_vec) == length(old_repl_stats_vec) &&
@@ -1025,48 +987,54 @@ replacement_level <- function(
       delta <- max(abs(new_repl_stats_vec - old_repl_stats_vec), na.rm = TRUE)
     }
 
-    if (assignments_converged && stats_converged) {
+    if (assignments_stable && stats_converged) {
       converged <- TRUE
       break
     }
 
-    # State-hash cycle detection: compute a canonical hash of new_assignments
-    # (sorted by player ID for order-invariance) and check against the rolling
-    # history buffer.  Catches 2-cycles, 3-cycles, and higher-order cycles up
-    # to period cycle_window.  Replaces the former 2-lag old_old_assignments
-    # comparison.
-    if (multi_pos == "highest_par") {
-      sorted_idx <- order(names(new_assignments))
-      new_hash <- paste(
-        names(new_assignments)[sorted_idx],
-        new_assignments[sorted_idx],
-        collapse = "|"
-      )
-
-      if (new_hash %in% assignment_hash_history) {
-        converged <- TRUE
-        break
-      }
-
-      # Push new_hash onto ring buffer; evict oldest entry if window exceeded
-      assignment_hash_history <- c(assignment_hash_history, new_hash)
-      if (length(assignment_hash_history) > cycle_window) {
-        assignment_hash_history <- tail(assignment_hash_history, cycle_window)
-      }
+    # Cycle detection: assignments that changed back to ones used on an earlier
+    # pass repeat from there on without ever settling. A canonical hash (sorted
+    # by player ID) is compared with those of the last `cycle_window` passes.
+    # Unchanged assignments are not a cycle, they only wait for the stats.
+    hash_order <- order(names(current_assignments))
+    assignment_hash <- function(a) {
+      paste(names(a)[hash_order], a[hash_order], collapse = "|")
+    }
+    assignment_hash_history <- tail(
+      c(assignment_hash_history, assignment_hash(current_assignments)),
+      cycle_window
+    )
+    if (
+      !assignments_stable &&
+        assignment_hash(new_assignments) %in% assignment_hash_history
+    ) {
+      cycle_detected <- TRUE
+      break
     }
 
     if (pass >= max_iter) {
       break
     }
 
-    old_assignments <- new_assignments
     old_repl_stats_vec <- new_repl_stats_vec
     current_assignments <- new_assignments
     pass <- pass + 1L
   } # end repeat
 
-  # Convergence warning (unconditional, not gated by verbose)
-  if (!converged) {
+  # Convergence warnings (unconditional, not gated by verbose)
+  if (cycle_detected) {
+    cli::cli_warn(
+      c(
+        "Position assignments did not settle: they repeat in a cycle.",
+        "i" = "Returning the result of pass {pass} with {.code converged = FALSE}.",
+        "i" = "A few multi-eligible players are worth about the same at two positions."
+      ),
+      class = c(
+        "rotostats_warning_assignment_cycle",
+        "rotostats_warning_convergence_not_reached"
+      )
+    )
+  } else if (!converged) {
     cli::cli_warn(
       c(
         "Convergence not reached after {max_iter} iteration{?s}.",
@@ -1076,6 +1044,10 @@ replacement_level <- function(
       class = "rotostats_warning_convergence_not_reached"
     )
   }
+
+  # From here on use `current_assignments`, which this pass's replacement lines
+  # and scores were computed from. `new_assignments` belong to a pass that was
+  # never run, unless the loop converged and the two are the same.
 
   # -------------------------------------------------------------------------
   # normalize_to_season
@@ -1098,11 +1070,13 @@ replacement_level <- function(
   two_way_players <- .compute_two_way_players(
     projections = projections,
     repl_stats_df = repl_stats_df,
-    current_assignments = new_assignments,
+    current_assignments = current_assignments,
     batting_cats_upper = batting_cats_upper,
     pitcher_cats_upper = pitcher_cats_upper,
     role = role,
-    inverse_cats = inverse_cats
+    inverse_cats = inverse_cats,
+    rate_vols = list(batter = batter_rate_vols, pitcher = pitcher_rate_vols),
+    scales = par_scales
   )
 
   # -------------------------------------------------------------------------
@@ -1114,7 +1088,7 @@ replacement_level <- function(
     cats_upper = cats_upper,
     active_batter_pos = active_batter_pos,
     active_pitcher_pos = active_pitcher_pos,
-    current_assignments = new_assignments
+    current_assignments = current_assignments
   )
 
   # -------------------------------------------------------------------------
@@ -1148,16 +1122,17 @@ replacement_level <- function(
   attr(result, "stat_units") <- stat_units
   attr(result, "config") <- config
   attr(result, "projections") <- stored_projections
-  attr(result, "position_assignments") <- new_assignments
+  attr(result, "position_assignments") <- current_assignments
   attr(result, "rostered") <- .rostered_rows(
     score = composite_score,
-    positions = unname(new_assignments),
+    positions = unname(current_assignments),
     eligibility = projections$POS_ELIGIBILITY,
     n_teams = config$n_teams,
     roster_slots = config$roster_slots,
     pitcher_slots = pitcher_slots_named
   )
   attr(result, "converged") <- converged
+  attr(result, "cycle_detected") <- cycle_detected
   attr(result, "iterations") <- pass
   attr(result, "delta") <- delta
 
@@ -1683,19 +1658,25 @@ replacement_from_prices <- function(
   batting_cats_upper,
   pitcher_cats_upper,
   role,
-  inverse_cats
+  inverse_cats,
+  rate_vols = list(),
+  scales = list()
 ) {
   # Two-way players: those with PAR > 0 in both batter and pitcher roles. They
   # appear either as one batter row plus one pitcher row with the same ID, or as
   # a single row with both kinds of eligibility (e.g. "OF|SP"), unless its
-  # player_type puts it on one side.
-  side_par <- function(i, pos, cats) {
+  # player_type puts it on one side. `rate_vols` and `scales` hold the
+  # compute_par_at_pos() arguments of each side.
+  side_par <- function(i, pos, side) {
     repl_row <- repl_stats_df[repl_stats_df$position %in% pos, , drop = FALSE]
     if (nrow(repl_row) == 0L) {
       return(0)
     }
     compute_par_at_pos(
-      projections[i, , drop = FALSE], repl_row, cats, inverse_cats
+      projections[i, , drop = FALSE], repl_row,
+      if (side == "batter") batting_cats_upper else pitcher_cats_upper,
+      inverse_cats,
+      rate_vols = rate_vols[[side]], scales = scales[[side]]
     )
   }
 
@@ -1722,8 +1703,8 @@ replacement_from_prices <- function(
     }
 
     if (
-      isTRUE(side_par(bat, bat_pos, batting_cats_upper) > 0) &&
-        isTRUE(side_par(pit, role[pit], pitcher_cats_upper) > 0)
+      isTRUE(side_par(bat, bat_pos, "batter") > 0) &&
+        isTRUE(side_par(pit, role[pit], "pitcher") > 0)
     ) {
       two_way_ids <- c(two_way_ids, pid)
     }
