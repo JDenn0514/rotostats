@@ -2,7 +2,7 @@
 % Please edit documentation in R/replacement.R
 \name{replacement_from_prices}
 \alias{replacement_from_prices}
-\title{Replacement-level stat lines derived from historical \$1 auction prices}
+\title{Replacement-level stat lines derived from historical $1 auction prices}
 \usage{
 replacement_from_prices(
   prices,
@@ -18,13 +18,19 @@ replacement_from_prices(
 \arguments{
 \item{prices}{A data frame of historical auction results.  Required columns:
 \code{year}, \code{player_name}, \code{price}, \code{pos_eligibility} (pipe-delimited,
-e.g., \code{"1B|3B"}; commas and slashes are converted).  Optional: \code{player_id}, \code{is_keeper} (logical).
+e.g., \code{"1B|3B"}; commas and slashes are converted), and one numeric column
+per scored category.  Optional: \code{player_id}, \code{is_keeper} (logical), and
+\code{player_type} (\code{"batter"} or \code{"pitcher"}), which otherwise follows from
+eligibility.  With a volume column such as \code{IP} or \code{AB}, rate stats of
+players whose volume is 0 count as missing.
 When \code{player_id} is absent, matching falls back to Unicode-normalized
 name matching.}
 
 \item{n_teams}{Positive integer.  Number of teams in the league.}
 
-\item{roster_slots}{Named integer vector.  Roster slots per position.}
+\item{roster_slots}{Named vector of whole numbers.  Roster slots per
+position, pitchers included, e.g. \code{c(C = 1, OF = 3, SP = 6, RP = 3)}.  Use
+\code{P} instead of \code{SP} and \code{RP} for slots that any pitcher can fill.}
 
 \item{batting_categories}{Character vector of scored batter categories.
 May be empty (\code{character(0L)}) for pitcher-only leagues.}
@@ -33,13 +39,14 @@ May be empty (\code{character(0L)}) for pitcher-only leagues.}
 May be empty (\code{character(0L)}) for batter-only leagues.}
 
 \item{trim_method}{Character scalar.  \code{"iqr"} (default) — remove above
-Q3 + 1.5×IQR; \code{"mad"} — remove above median + 3×MAD; \code{"kde"} — detect
-trough via kernel density estimation (errors if no trough found).
-Ignored when \code{is_keeper} is present in \code{prices}.}
+Q3 + 1.5×IQR; \code{"mad"} — remove above median + 3×MAD; \code{"kde"} — remove
+above the first clear trough past the median in a kernel density estimate
+(errors if either side has none).  Ignored when \code{is_keeper} is present in
+\code{prices}.}
 
-\item{calibration_min_n}{Positive integer.  Minimum number of \$1 players
-remaining after trimming.  If fewer remain, emits
-\code{rotostats_warning_calibration_suppressed} and returns \code{NULL}.
+\item{calibration_min_n}{Positive integer.  Minimum number of $1 players
+remaining after trimming, batters and pitchers together.  If fewer remain,
+emits \code{rotostats_warning_calibration_suppressed} and returns \code{NULL}.
 Default \code{15L}.}
 
 \item{verbose}{Logical.  If \code{TRUE}, emit name-match failure warnings.
@@ -49,9 +56,14 @@ Default \code{FALSE}.}
 Same named list schema as \code{replacement_level()} with
 \code{method = "prices"} in \code{params}, or \code{NULL} when calibration is
 suppressed.  \code{attr(result, "projections")} is \code{NULL}.
+
+Batter positions have \code{NA} in pitcher categories and the other way round.
+A position without any $1 player has \code{NA} in every category and
+\code{n_band_players = 0}.  A scored stat that some players are missing is
+averaged over the others, with \code{rotostats_warning_missing_stat}.
 }
 \description{
-Computes replacement-level stat lines from historical \$1 auction data
+Computes replacement-level stat lines from historical $1 auction data
 rather than from projections.  Returns the same output schema as
 \code{replacement_level()}, but carries no projections, so \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, and
 \code{\link[=pvm]{pvm()}} do not accept it.
@@ -61,10 +73,28 @@ The algorithm: filter prices to \code{price <= 1}, exclude known keepers
 compute the mean end-of-season stat line for each position.  No projection
 pool, no sorting, no band, no cliff detection, no SP/RP inference.
 
+Only players eligible at a position with a slot count.  A player counts at
+every such position on their own side: batters at batter positions,
+pitchers at \code{SP}, \code{RP} and \code{P}.  A side without scored categories has no
+players.  Rows without a price are dropped with a message.
+
 Most useful as a validation layer on \code{replacement_level()} output or as
 the primary method in leagues with 5+ seasons of low-keeper-density
 auction history.
 }
+\section{Trimming}{
+
+Batters and pitchers are trimmed separately.  Each scored stat is put in
+standard deviations of the $1 players on that side, with lower-is-better
+stats (\code{\link[=inverse_categories]{inverse_categories()}}) turned around, and averaged into one score per
+player.  \code{trim_method} then removes players whose score is too high.
+
+A player missing a stat is compared with the other players on the stats they
+do have, and a stat that is the same for everyone is ignored.  Players
+without any scored stat are never trimmed.  Where the IQR or MAD of the
+scores is 0, their standard deviation sets the limit instead.
+}
+
 \examples{
 prices_df <- data.frame(
   year            = c(2023L, 2023L, 2023L, 2023L),
