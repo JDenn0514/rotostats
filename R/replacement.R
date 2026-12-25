@@ -246,7 +246,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'       RP each use the pitchers in that role.}
 #'     \item{`method`}{`"boundary_band"`.}
 #'     \item{`params`}{Named list — convergence info, band/cliff settings,
-#'       iteration count, stat_units, `multi_pos`.}
+#'       iteration count, stat_units, `multi_pos`, and `sp_rp_split_default`, the
+#'       shares that split a single `pitcher_slots` number into SP and RP.}
 #'   }
 #'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`
 #'   (one per projection row), `rostered` (logical, one per row: inside the
@@ -1287,6 +1288,7 @@ replacement_level <- function(
     cliff_threshold = cliff_thr,
     sort_by = sort_by,
     multi_pos = multi_pos,
+    sp_rp_split_default = params$sp_rp_split_default,
     stat_units = stat_units,
     catcher_adjustment_method = catcher_adjustment_method,
     method = "boundary_band"

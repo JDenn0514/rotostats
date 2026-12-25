@@ -137,6 +137,8 @@ test_that("kde trims a group that is far above the others", {
   }
 })
 
+# --- items 2 and 3: pvm()'s baseline ---------------------------------------------
+
 config_95 <- function(pitcher_slots = 9L, pitching = c("K", "ERA"), batting = c("HR", "AVG")) {
   suppressWarnings(league_config(
     12L, c(C = 1, `1B` = 1, `2B` = 1, `3B` = 1, SS = 1, OF = 3), pitcher_slots,
@@ -154,6 +156,69 @@ projections_95 <- function() {
   p$MYE <- p$ERA
   p
 }
+
+# The baseline behind contrib_<cat>: a player's stat minus the contribution
+baseline_95 <- function(repl, cat) {
+  v <- suppressWarnings(pvm(repl, include_raw = TRUE, sub_replacement = "negative"))
+  proj <- attr(repl, "projections")
+  sign <- if (cat == "ERA") -1 else 1
+  gap <- proj[[cat]][match(v$player_id, proj$PLAYER_ID)] -
+    sign * v[[paste0("contrib_", cat)]]
+  unique(round(gap[!is.na(gap)], 8))
+}
+
+test_that("a single pitcher_slots number is split as in replacement_level()", {
+  p <- projections_95()
+  splits <- list(
+    list(params = list(), slots = c(SP = 5, RP = 4)),
+    list(params = list(sp_rp_split_default = c(SP = .7, RP = .3)), slots = c(SP = 6, RP = 3)),
+    list(params = list(sp_rp_split_default = c(RP = .7, SP = .3)), slots = c(SP = 3, RP = 6)),
+    list(params = list(sp_rp_split_default = c(SP = 1, RP = 0)), slots = c(SP = 9, RP = 0))
+  )
+  for (s in splits) {
+    single <- replacement_level(p, config_95(), replacement_params = s$params)
+    named <- replacement_level(p, config_95(s$slots))
+    expect_equal(single$replacement_stats, named$replacement_stats)
+    expect_equal(pvm(single), pvm(named), ignore_attr = "config")
+    line <- single$replacement_stats
+    k <- line$K[match(names(s$slots), line$position)]
+    k[s$slots == 0] <- 0
+    expect_equal(baseline_95(single, "K"), sum(k * s$slots) / 9, tolerance = 1e-6)
+  }
+})
+
+test_that("the split is recorded, and older objects use the default one", {
+  p <- projections_95()
+  custom <- c(SP = .7, RP = .3)
+  r <- replacement_level(
+    p, config_95(), replacement_params = list(sp_rp_split_default = custom)
+  )
+  expect_identical(r$params$sp_rp_split_default, custom)
+  old <- r
+  old$params$sp_rp_split_default <- NULL
+  line <- stats::setNames(old$replacement_stats$K, old$replacement_stats$position)
+  expect_equal(
+    baseline_95(old, "K"), (5 * line[["SP"]] + 4 * line[["RP"]]) / 9, tolerance = 1e-6
+  )
+})
+
+test_that("a missing replacement stat is left out with its slots", {
+  r <- replacement_level(projections_95(), config_95(c(SP = 6, RP = 3)))
+  s <- r$replacement_stats
+  r$replacement_stats$K[s$position == "RP"] <- NA
+  r$replacement_stats$HR[s$position == "OF"] <- NaN
+  expect_equal(baseline_95(r, "K"), s$K[s$position == "SP"], tolerance = 1e-6)
+  others <- !s$position %in% c("OF", "SP", "RP")
+  expect_equal(baseline_95(r, "HR"), mean(s$HR[others]), tolerance = 1e-6)
+  # the other categories keep their baselines
+  expect_equal(
+    baseline_95(r, "ERA"),
+    sum(s$ERA[match(c("SP", "RP"), s$position)] * c(6, 3)) / 9, tolerance = 1e-6
+  )
+  # missing at every position of the side: 0, as before
+  r$replacement_stats$K <- NA_real_
+  expect_equal(baseline_95(r, "K"), 0)
+})
 
 # --- item 5: option names --------------------------------------------------------
 

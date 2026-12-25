@@ -200,7 +200,8 @@ vector of within-position SD / global SD per scored category.  SP and
 RP each use the pitchers in that role.}
 \item{\code{method}}{\code{"boundary_band"}.}
 \item{\code{params}}{Named list — convergence info, band/cliff settings,
-iteration count, stat_units, \code{multi_pos}.}
+iteration count, stat_units, \code{multi_pos}, and \code{sp_rp_split_default}, the
+shares that split a single \code{pitcher_slots} number into SP and RP.}
 }
 Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments}
 (one per projection row), \code{rostered} (logical, one per row: inside the

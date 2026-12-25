@@ -79,6 +79,16 @@
 #'     treated as 0 in this weighted sum.
 #' }
 #'
+#' ## The replacement baseline
+#'
+#' \eqn{RS[c]} is the average of the positions' replacement lines, weighted by
+#' roster slots.  A single \code{pitcher_slots} number is split into SP and RP
+#' as \code{\link{replacement_level}} split it, including a custom
+#' \code{replacement_params$sp_rp_split_default}; objects saved by a version that
+#' did not record the split use the default, 60 percent SP.  A position whose
+#' line is \code{NA} is left out of that category, for its stat and its slots.
+#' When no position has the stat, the baseline is 0.
+#'
 #' ## The rostered pool
 #'
 #' Pool denominators, mean volumes and pool means come from rostered players
@@ -608,12 +618,14 @@ pvm <- function(
   # repl_stats has columns: position, [cats...], IP, AB (optionally)
   # Weight each position by its roster slots
 
-  batter_pos_names  <- intersect(names(config$roster_slots), PRIMARY_BATTER_SLOTS)
-  pitcher_pos_names <- if (!is.null(names(config$pitcher_slots))) {
-    names(config$pitcher_slots)
-  } else {
-    c("SP", "RP")
+  batter_pos_names <- intersect(names(config$roster_slots), PRIMARY_BATTER_SLOTS)
+  # A single pitcher_slots number is split as replacement_level() split it.
+  # Objects that don't record the split get the default one.
+  sp_rp_split <- replacement$params$sp_rp_split_default
+  if (is.null(sp_rp_split)) {
+    sp_rp_split <- default_replacement_params$sp_rp_split_default
   }
+  pitcher_slots <- .pitcher_slots_by_role(config$pitcher_slots, sp_rp_split)
 
   RS <- stats::setNames(numeric(length(scored_cats)), scored_cats)
   for (cat in scored_cats) {
@@ -625,15 +637,9 @@ pvm <- function(
     # Determine if this is a batter or pitcher category to pick slot weights
     is_pitcher_cat <- cat %in% pitcher_categories
     if (is_pitcher_cat) {
-      relevant_pos <- intersect(repl_stats$position, pitcher_pos_names)
+      relevant_pos <- intersect(repl_stats$position, names(pitcher_slots))
       slot_weights <- vapply(relevant_pos, function(p) {
-        s <- config$pitcher_slots
-        if (!is.null(names(s)) && p %in% names(s)) {
-          as.numeric(s[[p]])
-        } else {
-          # scalar pitcher_slots: split evenly
-          as.numeric(sum(s)) / max(length(relevant_pos), 1L)
-        }
+        as.numeric(pitcher_slots[[p]])
       }, numeric(1L))
     } else {
       relevant_pos <- intersect(repl_stats$position, batter_pos_names)
@@ -649,11 +655,15 @@ pvm <- function(
       repl_rows   <- repl_stats[repl_stats$position %in% relevant_pos, , drop = FALSE]
       # Align slot_weights to repl_rows order
       sw <- slot_weights[match(repl_rows$position, relevant_pos)]
-      total_slots <- sum(sw, na.rm = TRUE)
-      if (total_slots == 0) {
+      # A position without the stat is left out, together with its slots
+      has_stat <- !is.na(repl_rows[[cat]])
+      if (sum(sw) == 0) {
         RS[cat] <- mean(repl_rows[[cat]], na.rm = TRUE)
+      } else if (sum(sw[has_stat]) == 0) {
+        RS[cat] <- 0 # no position has it
       } else {
-        RS[cat] <- sum(repl_rows[[cat]] * sw, na.rm = TRUE) / total_slots
+        RS[cat] <- sum(repl_rows[[cat]][has_stat] * sw[has_stat]) /
+          sum(sw[has_stat])
       }
     }
   }

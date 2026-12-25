@@ -85,7 +85,8 @@ test_that("TS-04: params list keys and defaults", {
 
   expect_named(result$params,
     c("converged", "iterations", "delta", "n_teams", "roster_slots",
-      "band_width", "cliff_threshold", "sort_by", "multi_pos", "stat_units",
+      "band_width", "cliff_threshold", "sort_by", "multi_pos",
+      "sp_rp_split_default", "stat_units",
       "catcher_adjustment_method", "method"),
     ignore.order = TRUE
   )
