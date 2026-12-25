@@ -20,6 +20,9 @@
 #'
 #' \deqn{SGP[i, c] = projected[i, c] \;/\; denominator[c]}
 #'
+#' Lower-is-better counting categories (e.g. L) are negated, so more of the stat
+#' always means a lower SGP. See Category direction.
+#'
 #' No player-level loop is used; computation is fully vectorized.
 #'
 #' ## Rate categories — blended-pool method
@@ -58,6 +61,14 @@
 #' used. The direction flag encodes whether higher or lower rate values
 #' help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 #' `"inverse"`; AVG and K/9 are `"standard"`).
+#'
+#' ## Category direction
+#'
+#' When `league_config` declares `inverse_categories`, that set alone decides
+#' which categories, rate or counting, are lower-is-better, and it takes
+#' precedence over the registry's `direction`. Include ERA, WHIP and the like in
+#' it if the league scores them. Otherwise rate stats use the registry's
+#' `direction` and counting stats use [inverse_categories()].
 #'
 #' ## Column names
 #'
@@ -409,6 +420,16 @@ sgp <- function(
   rate_cats <- intersect(scored_cats, registry_names)
   count_cats <- setdiff(scored_cats, rate_cats)
 
+  # A league-declared inverse set overrides the registry's directions; without
+  # one, the registry (package default or user-supplied) decides for rate stats.
+  inverse_cats <- .effective_inverse_categories(league_config)
+  if (length(league_config$inverse_categories) > 0L) {
+    for (cat in rate_cats) {
+      effective_registry[[cat]]$direction <-
+        if (cat %in% inverse_cats) "inverse" else "standard"
+    }
+  }
+
   # A scored category that *looks* like a linear rate stat (appears in the
   # canonical list above) but is missing from the effective registry means
   # the user supplied an override that dropped it. Abort so they either
@@ -670,7 +691,8 @@ sgp <- function(
     if (cat %in% missing_cats) {
       sgp_cols[[col_sgp]] <- rep(NA_real_, n_players)
     } else {
-      sgp_cols[[col_sgp]] <- projections[[cat]] / denominators[cat]
+      sign <- if (cat %in% inverse_cats) -1 else 1
+      sgp_cols[[col_sgp]] <- sign * projections[[cat]] / denominators[cat]
     }
     # NA-fill rows whose side disagrees with the category's side.
     side <- .cat_side(cat)

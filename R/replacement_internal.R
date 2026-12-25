@@ -113,6 +113,7 @@ compute_positional_adjustments <- function(
     names(replacement_stats),
     toupper(c(config$batting_categories, config$pitcher_categories))
   )
+  league_inverse <- .effective_inverse_categories(config)
   roster_slots <- config$roster_slots
 
   # Identify batter vs pitcher positions
@@ -190,7 +191,7 @@ compute_positional_adjustments <- function(
         # so (NA - 0) = NA and mean(c(NA,...), na.rm=TRUE) returns NaN when
         # all values in the vector are NA.  Filtering to valid cats prevents NaN.
         valid_cats <- scored_cats[!is.na(pos_stats[scored_cats])]
-        inverse_cats <- intersect(valid_cats, INVERSE_CATEGORIES)
+        inverse_cats <- intersect(valid_cats, league_inverse)
         normal_cats <- setdiff(valid_cats, inverse_cats)
 
         premium_normal <- if (length(normal_cats) > 0L) {
@@ -256,7 +257,7 @@ compute_positional_adjustments <- function(
       if (length(pos_set) == 0L || is.null(global_repl)) {
         return(NULL)
       }
-      inverse_cats <- intersect(scored_cats, INVERSE_CATEGORIES)
+      inverse_cats <- intersect(scored_cats, league_inverse)
       for (pos in pos_set) {
         idx <- match(pos, replacement_stats$position)
         pos_stats <- as.numeric(replacement_stats[
@@ -929,7 +930,7 @@ compute_replacement_stat_line <- function(
 #   scored_cats   character vector
 #   K             integer — band half-width
 #   order_col     character — column to order pool by initially
-#   is_pitcher    logical — determines sign convention for ERA/WHIP
+#   inverse_cats  character vector — lower-is-better categories (negated)
 #
 # Returns: numeric vector of composite z-scores, length = nrow(projections)
 
@@ -940,7 +941,7 @@ compute_pool_zscores <- function(
   scored_cats,
   K,
   order_col,
-  is_pitcher
+  inverse_cats
 ) {
   n <- nrow(projections)
   extended_pool <- min(n, pool_size + K)
@@ -957,8 +958,6 @@ compute_pool_zscores <- function(
 
   z_matrix <- matrix(0.0, nrow = n, ncol = length(scored_cats))
   colnames(z_matrix) <- scored_cats
-
-  inverse_cats <- intersect(scored_cats, INVERSE_CATEGORIES)
 
   for (cat in scored_cats) {
     if (!cat %in% names(projections)) {
@@ -1084,12 +1083,13 @@ assert_zero_sum <- function(
 #   player_row    one-row data.frame (player stats, uppercase cols)
 #   repl_row      one-row data.frame (replacement stats for pos)
 #   scored_cats   character vector of categories
+#   inverse_cats  character vector — lower-is-better categories
 #
 # Returns: numeric scalar (sum of per-category signed differences)
 
 #' @noRd
-compute_par_at_pos <- function(player_row, repl_row, scored_cats) {
-  inverse_cats <- intersect(scored_cats, INVERSE_CATEGORIES)
+compute_par_at_pos <- function(player_row, repl_row, scored_cats, inverse_cats) {
+  inverse_cats <- intersect(scored_cats, inverse_cats)
   normal_cats <- setdiff(scored_cats, inverse_cats)
 
   par_normal <- if (length(normal_cats) > 0L) {

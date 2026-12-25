@@ -42,7 +42,9 @@ entry (no message emitted).  \code{pos_eligibility} is pipe-delimited
 (\code{"C"}, \code{"1B|3B"}, \code{"SP|RP"}); the first entry is the primary position.
 Optional \code{role} column (\code{"SP"} / \code{"RP"}) overrides IP-based inference.}
 
-\item{config}{A \code{league_config} object from \code{league_config()}.}
+\item{config}{A \code{league_config} object from \code{league_config()}.  Categories in
+its \code{inverse_categories} (else \code{\link[=inverse_categories]{inverse_categories()}}) count as
+lower-is-better when players are ranked and assigned positions.}
 
 \item{sort_by}{Character scalar.  \code{"zscore"} (default) — composite z-score
 across projected stats; or \code{"sgp"} — total SGP from \code{sgp()}.  When

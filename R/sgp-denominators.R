@@ -88,6 +88,8 @@ convert_rate_stats <- function(
 #'   - A weight constructor: [flat()], [linear_decay()], or [exp_decay()]
 #'     (default: `exp_decay(0.9)`).
 #'   - `"flat"` or `"linear"` as character shorthands.
+#'   - A plain function of signature `function(years_ago)` returning one
+#'     finite, non-negative number.
 #'   Per-category overrides via `category_spec` take precedence.
 #' @param method Character. Denominator estimation method. One of:
 #'   - `"ols"` (default) — OLS slope from `standings_position ~ category_total`.
@@ -131,10 +133,15 @@ convert_rate_stats <- function(
 #' @param n_bootstrap Non-negative integer. Number of year-level bootstrap
 #'   replicates for CI estimation. `0L` (default) disables bootstrapping. When
 #'   positive, year-level percentile bootstrap CIs are returned in
-#'   `$bootstrap_ci`. See the Caveats section for coverage properties.
-#' @param denom_floor Positive numeric. Near-zero slope guard threshold. If
-#'   `abs(weighted_slope) < denom_floor`, the denominator is set to `Inf` and a
-#'   `rotostats_warning_near_zero_slope` warning is emitted. Default: `1e-9`.
+#'   `$bootstrap_ci`. A category with only one usable season resamples teams
+#'   within that season instead, with a
+#'   `rotostats_warning_single_season_bootstrap` warning. See the Caveats
+#'   section for coverage properties.
+#' @param denom_floor Positive numeric. Near-zero guard threshold. If
+#'   `abs(weighted_slope) < denom_floor` under `method = "ols"`, the function
+#'   aborts with `rotostats_error_invalid_denominator`. A year whose category
+#'   variance is below `denom_floor` is dropped under every method. Default:
+#'   `1e-9`.
 #' @param ci_level Numeric in `(0, 1)`. Bootstrap CI nominal coverage level.
 #'   Used only when `n_bootstrap > 0`. Default: `0.95`.
 #'
@@ -181,6 +188,16 @@ convert_rate_stats <- function(
 #' [expected_range_normal()]). This method targets a different estimand than
 #' OLS — its output is approximately 12x larger for typical 12-team leagues.
 #' Do not mix OLS and SD denominators across categories.
+#'
+#' ## Degenerate years
+#'
+#' A year is dropped from a category, with a warning, when the category has
+#' fewer than 2 valid teams (`rotostats_warning_empty_category_year` for none,
+#' `rotostats_warning_too_few_teams` for one) or when all teams are tied
+#' (`rotostats_warning_zero_variance_category`). If no year is left, the
+#' denominator is `NA` with a `rotostats_warning_no_valid_years` warning. A
+#' denominator that would be zero, negative or infinite is never returned; the
+#' function aborts with `rotostats_error_invalid_denominator`.
 #'
 #' The `denom_floor` guard caused zero near-zero triggers across 115,000
 #' simulation runs under tested DGPs; the default is conservative, not
@@ -252,6 +269,11 @@ convert_rate_stats <- function(
 #' - If tighter coverage is required, BCa (bias-corrected and accelerated)
 #'   bootstrap corrects for this bias and is a planned enhancement.
 #' - For `n_years >= 10`, percentile CIs are adequate for most applications.
+#'
+#' **Single-season intervals.** With one usable season, the interval comes from
+#' resampling teams, so it leaves out year-to-year variation. With
+#' `method = "gap"` it also cannot extend above the point estimate, because a
+#' resample never has a wider range than the original teams.
 #'
 #' @seealso [cal()], [cal_spec()], [flat()], [exp_decay()], [linear_decay()],
 #'   [after()], [before()], [between()], [last()], [expected_range_normal()],
@@ -738,6 +760,17 @@ sgp_denominators <- function(
     cat_valid_rows
   }
 
+  # OLS fits against <CAT>_PTS when present, so a team without points is not a
+  # valid team for that fit.
+  if (method == "ols") {
+    for (cat in scoring_categories) {
+      pts <- ts[[paste0(cat, "_PTS")]]
+      if (!is.null(pts)) {
+        cat_valid_rows[[cat]] <- setdiff(cat_valid_rows[[cat]], which(is.na(pts)))
+      }
+    }
+  }
+
   # ----- 5.11 Denominator Computation ----------------------------------------
 
   # We compute per-category denominators and collect year_diagnostics rows.
@@ -752,9 +785,6 @@ sgp_denominators <- function(
       ts_cat <- ts[valid_rows, , drop = FALSE]
 
       # Per-year estimates.
-      n_eff_years <- length(eff_years)
-      max_year <- if (n_eff_years > 0L) max(eff_years) else NA_real_
-
       per_year <- lapply(eff_years, function(y) {
         ts_y <- ts_cat[ts_cat$YEAR == y, , drop = FALSE]
         n_y <- nrow(ts_y)
@@ -800,28 +830,41 @@ sgp_denominators <- function(
         }
         totals <- ts_y[[cat]]
 
+        # Diagnostics row for a year that cannot be used.
+        dropped_year <- list(
+          year = y,
+          category = cat,
+          n_teams = n_y_i,
+          slope = NA_real_,
+          r_squared = NA_real_,
+          raw_weight = 0,
+          gap = NA_real_,
+          standings_pos_source = sp_source
+        )
+
+        # Too-few-teams guard: no method can estimate a spread from one team.
+        if (n_y < 2L) {
+          cli::cli_warn(
+            "Category {.val {cat}} has fewer than 2 valid teams for year {.val {y}}. Year dropped.",
+            class = "rotostats_warning_too_few_teams"
+          )
+          return(dropped_year)
+        }
+
+        # Zero-variance guard: teams that all tie carry no information about
+        # the spread (OLS slope undefined; gap and SD estimates zero).
+        if (isTRUE(stats::var(totals) < denom_floor)) {
+          cli::cli_warn(
+            "Zero variance in category {.val {cat}} for year {.val {y}}. Year dropped.",
+            class = "rotostats_warning_zero_variance_category"
+          )
+          return(dropped_year)
+        }
+
         # Compute the per-year estimate for the selected method.
-        years_ago <- max_year - y
-        raw_w <- compute_weight(weight_fn, years_ago, n_eff_years)
+        raw_w <- compute_weight(weight_fn, y, eff_years)
 
         if (method == "ols") {
-          # Zero-variance guard.
-          if (stats::var(totals) < denom_floor) {
-            cli::cli_warn(
-              "Zero variance in category {.val {cat}} for year {.val {y}}. OLS slope set to NA.",
-              class = "rotostats_warning_zero_variance_category"
-            )
-            return(list(
-              year = y,
-              category = cat,
-              n_teams = n_y_i,
-              slope = NA_real_,
-              r_squared = NA_real_,
-              raw_weight = 0,
-              gap = NA_real_,
-              standings_pos_source = sp_source
-            ))
-          }
           fit <- stats::lm(standings_pos ~ totals)
           beta_y <- stats::coef(fit)[["totals"]]
           r2_y <- summary(fit)$r.squared
@@ -908,8 +951,7 @@ sgp_denominators <- function(
           return(NA_real_)
         }
         raw_weights_valid <- vapply(valid_ys, `[[`, numeric(1L), "raw_weight")
-        w_sum <- sum(raw_weights_valid)
-        norm_weights <- raw_weights_valid / w_sum
+        norm_weights <- normalize_weights(raw_weights_valid, cat)
         slopes_valid <- vapply(valid_ys, `[[`, numeric(1L), "slope")
         beta_c <- sum(norm_weights * slopes_valid)
 
@@ -937,16 +979,8 @@ sgp_denominators <- function(
           )
         }
 
-        # Near-zero guard.
-        d_c <- if (abs(beta_c) < denom_floor) {
-          cli::cli_warn(
-            "Near-zero OLS slope ({.val {beta_c}}) for category {.val {cat}}. Denominator set to Inf.",
-            class = "rotostats_warning_near_zero_slope"
-          )
-          Inf
-        } else {
-          1 / abs(beta_c)
-        }
+        # Near-zero guard. The Inf is rejected by the check after this loop.
+        d_c <- if (abs(beta_c) < denom_floor) Inf else 1 / abs(beta_c)
 
         # CV check: compute per-year denominator estimates and their CV.
         per_year_denoms <- 1 / abs(slopes_valid)
@@ -989,8 +1023,7 @@ sgp_denominators <- function(
           return(NA_real_)
         }
         raw_weights_valid <- vapply(valid_ys, `[[`, numeric(1L), "raw_weight")
-        w_sum <- sum(raw_weights_valid)
-        norm_weights <- raw_weights_valid / w_sum
+        norm_weights <- normalize_weights(raw_weights_valid, cat)
         gaps_valid <- vapply(valid_ys, `[[`, numeric(1L), "gap")
         d_c <- sum(norm_weights * gaps_valid)
 
@@ -1028,6 +1061,29 @@ sgp_denominators <- function(
 
   names(denominators) <- scoring_categories
 
+  # A zero, negative or infinite denominator makes SGP infinite, reversed or
+  # zero for every player. NA (no usable years) has already been warned about.
+  bad_denom <- is.nan(denominators) |
+    (!is.na(denominators) & (denominators <= 0 | is.infinite(denominators)))
+  if (any(bad_denom)) {
+    bad <- paste0(
+      scoring_categories[bad_denom],
+      " = ",
+      denominators[bad_denom]
+    )
+    cli::cli_abort(
+      c(
+        "SGP denominators must be positive and finite.",
+        "x" = "Method {.val {method}} gave: {bad}.",
+        "i" = "Check these categories in {.code league_history$team_season}: most teams may be tied, or standings points may be unrelated to the totals.",
+        "i" = if (method == "ols") {
+          "An OLS slope smaller than {.arg denom_floor} ({denom_floor}) counts as zero."
+        }
+      ),
+      class = "rotostats_error_invalid_denominator"
+    )
+  }
+
   # ----- Build year_diagnostics data.frame -----------------------------------
 
   diag_list <- unlist(all_diag_rows, recursive = FALSE)
@@ -1062,6 +1118,29 @@ sgp_denominators <- function(
     )
     colnames(boot_denoms) <- scoring_categories
 
+    # A category with one usable year has no year-to-year variation to
+    # resample, so its teams are resampled within that year instead.
+    single_year <- lapply(all_diag_rows[scoring_categories], function(rows) {
+      usable <- vapply(
+        rows,
+        function(r) !is.na(r$slope) || !is.na(r$gap),
+        logical(1L)
+      )
+      if (sum(usable) == 1L) rows[[which(usable)]]$year else NULL
+    })
+    single_cats <- scoring_categories[
+      !vapply(single_year, is.null, logical(1L))
+    ]
+    if (length(single_cats) > 0L) {
+      cli::cli_warn(
+        c(
+          "Only one usable season for {.val {single_cats}}; bootstrapping teams within that season instead of years.",
+          "i" = "These intervals do not include year-to-year variation."
+        ),
+        class = "rotostats_warning_single_season_bootstrap"
+      )
+    }
+
     for (b in seq_len(n_bootstrap)) {
       for (cat in scoring_categories) {
         eff_years <- cat_years[[cat]]
@@ -1069,13 +1148,25 @@ sgp_denominators <- function(
         valid_rows <- cat_valid_rows[[cat]]
         ts_cat <- ts[valid_rows, , drop = FALSE]
         n_eff <- length(eff_years)
-        max_year <- if (n_eff > 0L) max(eff_years) else NA_real_
 
         if (n_eff == 0L) {
           next
         }
 
-        sample_years <- sample(eff_years, size = n_eff, replace = TRUE)
+        # Index with sample.int(): sample(x) draws from 1:x when x has length 1.
+        one_year <- single_year[[cat]]
+        if (is.null(one_year)) {
+          sample_years <- eff_years[sample.int(n_eff, n_eff, replace = TRUE)]
+        } else {
+          sample_years <- one_year
+          ts_cat <- ts_cat[ts_cat$YEAR == one_year, , drop = FALSE]
+          n_rows <- nrow(ts_cat)
+          ts_cat <- ts_cat[
+            sample.int(n_rows, n_rows, replace = TRUE),
+            ,
+            drop = FALSE
+          ]
+        }
 
         # Compute per-sampled-year estimates.
         slopes_b <- vapply(
@@ -1123,10 +1214,9 @@ sgp_denominators <- function(
           numeric(1L)
         )
 
-        years_ago_b <- max_year - sample_years
         raw_w_b <- vapply(
-          seq_along(sample_years),
-          function(i) compute_weight(weight_fn, years_ago_b[[i]], n_eff),
+          sample_years,
+          function(y) compute_weight(weight_fn, y, eff_years),
           numeric(1L)
         )
 
@@ -1138,6 +1228,9 @@ sgp_denominators <- function(
         raw_w_v <- raw_w_b[valid_b]
         slopes_v <- slopes_b[valid_b]
         w_sum_b <- sum(raw_w_v)
+        if (w_sum_b <= 0) {
+          next
+        }
 
         if (method == "ols") {
           beta_b <- sum(raw_w_v * slopes_v) / w_sum_b

@@ -393,11 +393,7 @@ pvm <- function(
   }
 
   # Inverse categories: lower-is-better (ERA, WHIP, etc.)
-  if (!is.null(config$inverse_categories) && length(config$inverse_categories) > 0L) {
-    inverse_cats <- intersect(toupper(config$inverse_categories), scored_cats)
-  } else {
-    inverse_cats <- intersect(inverse_categories(), scored_cats)
-  }
+  inverse_cats <- intersect(.effective_inverse_categories(config), scored_cats)
 
   # ---------------------------------------------------------------------------
   # Step 2 — Validate fixed_baseline completeness

@@ -378,10 +378,13 @@ test_that(".combine_batter_pitcher() rbinds with NA fill across non-shared cols"
 # get_projections() — custom source
 # ---------------------------------------------------------------------------
 
-test_that("get_projections(source = 'custom') returns user data unchanged", {
+test_that("get_projections(source = 'custom') returns user data under the output names", {
   d <- data.frame(name = "Test", HR = 30, player_type = "batter")
   out <- get_projections(source = "custom", data = d)
-  expect_identical(out, tibble::as_tibble(d))
+  expect_identical(
+    out,
+    tibble::tibble(player_name = "Test", hr = 30, player_type = "batter")
+  )
 })
 
 # ---------------------------------------------------------------------------
@@ -890,8 +893,8 @@ test_that("custom source without player_type is auto-classified via pos_eligibil
   )
   out <- get_projections(source = "custom", data = custom_df)
   expect_setequal(out$player_type, c("batter", "pitcher"))
-  expect_equal(out$player_type[out$name == "Batter Bob"], "batter")
-  expect_equal(out$player_type[out$name == "Pitcher Sue"], "pitcher")
+  expect_equal(out$player_type[out$player_name == "Batter Bob"], "batter")
+  expect_equal(out$player_type[out$player_name == "Pitcher Sue"], "pitcher")
 })
 
 test_that("custom source with player_type column is honored", {
@@ -914,8 +917,8 @@ test_that("custom source without player_type falls back to IP heuristic", {
     stringsAsFactors = FALSE
   )
   out <- get_projections(source = "custom", data = custom_df)
-  expect_equal(out$player_type[out$name == "Pitcher"], "pitcher")
-  expect_equal(out$player_type[out$name == "Batter"], "batter")
+  expect_equal(out$player_type[out$player_name == "Pitcher"], "pitcher")
+  expect_equal(out$player_type[out$player_name == "Batter"], "batter")
 })
 
 # ---------------------------------------------------------------------------

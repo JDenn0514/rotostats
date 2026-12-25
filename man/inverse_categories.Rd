@@ -26,8 +26,10 @@ package-wide category-normalization convention; user-supplied mixed-case
 inputs (e.g. "xFIP") are uppercased by \code{\link[=league_config]{league_config()}} and
 \code{\link[=sgp_denominators]{sgp_denominators()}} before matching against this list. Declare a
 custom set via
-\code{\link[=league_config]{league_config()}}'s \code{inverse_categories} argument and pass the config
-to \code{\link[=sgp_denominators]{sgp_denominators()}}.
+\code{\link[=league_config]{league_config()}}'s \code{inverse_categories} argument. A declared set replaces
+this list in \code{\link[=sgp_denominators]{sgp_denominators()}}, \code{\link[=sgp]{sgp()}}, \code{\link[=par]{par()}}, \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}},
+\code{\link[=pvm]{pvm()}} and \code{\link[=replacement_level]{replacement_level()}}, so include every lower-is-better
+category the league scores (e.g. \code{c("ERA", "WHIP", "L")}).
 }
 \examples{
 inverse_categories()
