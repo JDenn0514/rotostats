@@ -85,7 +85,7 @@ test_that("TS-04: params list keys and defaults", {
 
   expect_named(result$params,
     c("converged", "iterations", "delta", "n_teams", "roster_slots",
-      "band_width", "cliff_threshold", "sort_by", "stat_units",
+      "band_width", "cliff_threshold", "sort_by", "multi_pos", "stat_units",
       "catcher_adjustment_method", "method"),
     ignore.order = TRUE
   )
@@ -363,16 +363,13 @@ test_that("TS-14: zero-sum holds for catcher_adjustment_method = none", {
   expect_lt(abs(zs_check_n), 1e-6)
 })
 
-test_that("TS-15: zero-sum holds for catcher_adjustment_method = partial_offset", {
-  proj     <- make_projections_data(seed = 42L)
-  result_po <- replacement_level(proj, config = cfg_mixed_12,
-                                   catcher_adjustment_method = "partial_offset")
-  pa_po    <- result_po$positional_adjustments
-  rs       <- cfg_mixed_12$roster_slots
-
-  zs_pos_po   <- intersect(c("C", "1B", "2B", "3B", "SS", "OF"), names(pa_po))
-  zs_check_po <- sum(rs[zs_pos_po] * pa_po[zs_pos_po], na.rm = TRUE)
-  expect_lt(abs(zs_check_po), 1e-6)
+test_that("TS-15: catcher_adjustment_method = partial_offset is not implemented", {
+  proj <- make_projections_data(seed = 42L)
+  expect_error(
+    replacement_level(proj, config = cfg_mixed_12,
+                      catcher_adjustment_method = "partial_offset"),
+    class = "rotostats_error_not_implemented"
+  )
 })
 
 test_that("TS-16: scarcity premium direction - C and SS positive, OF at or below zero", {
@@ -524,7 +521,7 @@ test_that("TS-22: sort_by = sgp without sgp_denominators → error", {
   )
 })
 
-test_that("TS-23 & TS-24: boundary_rate_method=sgp_pool × rate_conversion=fixed_baseline → error naming both", {
+test_that("TS-23 & TS-24: boundary_rate_method=sgp_pool → not implemented, whatever the denominators", {
   proj <- make_projections_data(seed = 42L)
   fake_denoms <- structure(
     list(denominators = c(ERA = 0.5, WHIP = 0.05)),
@@ -541,8 +538,7 @@ test_that("TS-23 & TS-24: boundary_rate_method=sgp_pool × rate_conversion=fixed
     ),
     error = function(e) e
   )
-  expect_s3_class(err, "rotostats_error_rate_method_mismatch")
-  expect_match(conditionMessage(err), "fixed_baseline")
+  expect_s3_class(err, "rotostats_error_not_implemented")
   expect_match(conditionMessage(err), "sgp_pool")
 })
 
@@ -623,12 +619,12 @@ test_that("TS-29: positional_adjustment_method=posblend without pos_weight → e
   )
 })
 
-test_that("TS-30: seed_method=historical_priors without league_history → error", {
+test_that("TS-30: seed_method=historical_priors without league_history → not implemented", {
   proj <- make_projections_data(seed = 42L)
   expect_error(
     replacement_level(proj, config = cfg_mixed_12,
                       seed_method = "historical_priors"),
-    class = "rotostats_error_missing_league_history"
+    class = "rotostats_error_not_implemented"
   )
 })
 
@@ -682,7 +678,7 @@ test_that("TS-34: default_replacement_params has correct keys and defaults", {
   expect_named(
     default_replacement_params,
     c("band_width_K", "cliff_threshold", "cliff_min_n", "sp_ip_threshold",
-      "sp_rp_split_default", "ip_ab_divergence_tol", "calibration_min_n",
+      "sp_rp_split_default", "ip_ab_divergence_tol",
       "convergence_eps", "convergence_max_iter", "cycle_history_window"),
     ignore.order = TRUE
   )
@@ -692,7 +688,6 @@ test_that("TS-34: default_replacement_params has correct keys and defaults", {
   expect_equal(default_replacement_params$sp_ip_threshold,       100)
   expect_equal(default_replacement_params$sp_rp_split_default,   c(SP = 0.60, RP = 0.40))
   expect_equal(default_replacement_params$ip_ab_divergence_tol,  0.15)
-  expect_equal(default_replacement_params$calibration_min_n,     15L)
   expect_equal(default_replacement_params$convergence_eps,       0.01)
   expect_equal(default_replacement_params$convergence_max_iter,  25L)
   expect_equal(default_replacement_params$cycle_history_window,  5L)
@@ -846,8 +841,7 @@ test_that("T-NMF-2: replacement_level emits rotostats_warning_name_match_failure
 # ---------------------------------------------------------------------------
 
 test_that("TS-60: default_replacement_params includes cycle_history_window = 5L", {
-  # Regression guard: cycle_history_window is the 10th element.
-  expect_equal(length(default_replacement_params), 10L)
+  expect_equal(length(default_replacement_params), 9L)
   expect_true("cycle_history_window" %in% names(default_replacement_params))
   expect_identical(default_replacement_params$cycle_history_window, 5L)
 })

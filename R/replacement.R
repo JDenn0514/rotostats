@@ -60,15 +60,12 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param sgp_denominators An `sgp_denominators` S3 object from
 #'   `sgp_denominators()`.  Required when `sort_by = "sgp"`, and when
 #'   `positional_adjustment_method = "sgp"`, where it must cover every scored
-#'   category.  Also used when `boundary_rate_method = "sgp_pool"`.
-#' @param boundary_method Character scalar.  `"head_count"` (default) —
-#'   boundary at `n_teams × roster_slots[pos]`; or `"playing_time"` —
-#'   boundary at the player whose cumulative PA/IP crosses the league
-#'   deployment threshold.
-#' @param seed_method Character scalar.  `"hierarchy"` (default) — pass-1
-#'   seed uses scarcity ordering C > SS > 2B > 3B > 1B > OF; or
-#'   `"historical_priors"` — seeds from `league_history` replacement-level
-#'   z-scores (requires `league_history`).
+#'   category.
+#' @param boundary_method Character scalar.  `"head_count"`: the boundary is at
+#'   `n_teams × roster_slots[pos]` players.  The only method available.
+#' @param seed_method Character scalar.  `"hierarchy"`: on the first pass each
+#'   player is at the first listed position that has a slot in the league, unless
+#'   `position_assignments` says otherwise.  The only method available.
 #' @param positional_adjustment_method Character scalar.
 #'   `"fvarz"` (default), `"sgp"`, `"dollar"`, or `"posblend"`.  Controls
 #'   how scarcity premiums are computed; see the section on positional
@@ -76,25 +73,26 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param pos_weight Numeric in `[0, 1]` or `NULL`.  Required when
 #'   `positional_adjustment_method = "posblend"`.  0 compares positions with
 #'   their slot-weighted average, 1 with their unweighted average.
-#' @param boundary_rate_method Character scalar.  `"raw_ip"` (default) —
+#' @param boundary_rate_method Character scalar.  `"raw_ip"`:
 #'   rate stats are ranked by volume-weighted contribution, such as
 #'   `(replacement ERA - ERA) * IP` or `(AVG - replacement AVG) * AB`, so a
 #'   great rate over a few innings counts for little.  The first pass measures
 #'   against the pool's average rate; later passes measure against the first
-#'   pass's replacement rate at the player's position.  Or
-#'   `"sgp_pool"` — pool-marginal method (requires `sgp_denominators`
-#'   calibrated with `rate_conversion = "blended_pool"`).
+#'   pass's replacement rate at the player's position.  The only method available.
 #' @param cliff_method Character scalar.  `"mad"` (default), `"fisher_jenks"`,
 #'   or `"gap_ratio"`.  How a cliff is found; see the section on cliff
 #'   detection.
 #' @param cliff_gap_ratio_threshold Numeric in `(0, 1)`.  Smallest gap that
 #'   counts as a cliff with `cliff_method = "gap_ratio"`, as a share of the
 #'   band's range (default `0.375`).
-#' @param catcher_adjustment_method Character scalar.  `"split_pool"`
-#'   (default), `"positional_default"`, `"partial_offset"`, or `"none"`.
-#'   Controls catcher-specific scarcity-premium override.
-#' @param sp_ip_threshold Numeric.  IP cutoff for SP vs. RP inference when
-#'   no `role` column is present (default `100`).
+#' @param catcher_adjustment_method Character scalar.  How the catcher's
+#'   positional adjustment is treated.  `"split_pool"` (default): catchers are a
+#'   separate pool, left out of the shift to a zero sum.
+#'   `"positional_default"`: treated like any other batter.  `"none"`: 0.
+#' @param sp_ip_threshold Numeric.  Projected IP from which a pitcher counts as
+#'   an SP (default `100`).  Used for pitchers whose eligibility lists neither SP
+#'   nor RP, when there is no `role` column.  Overrides
+#'   `replacement_params$sp_ip_threshold` when given.
 #' @param normalize_to_season Logical.  If `TRUE`, normalize counting stats
 #'   and playing time to full-season baselines (batters 600 PA, or 550 AB when
 #'   `projections` has no `PA`; SP 200 IP; RP 70 IP).  All counting stats and
@@ -107,18 +105,18 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   `replacement_params$band_width_K` when non-NULL.
 #' @param cliff_threshold Numeric.  Smallest gap that counts as a cliff with
 #'   `cliff_method = "mad"`, in units of the band's [stats::mad()] (default
-#'   `1.5`).  Overrides `replacement_params$cliff_threshold`.
+#'   `1.5`).  Overrides `replacement_params$cliff_threshold` when given.
 #' @param rate_denominators Named character vector or `NULL`.  Extends or
 #'   overrides the built-in rate-stat denominator lookup (see
 #'   [rate_stat_denominators()]).
 #' @param league_history A `league_history` object from `league_history()`
-#'   or `NULL`.  Used for \$1 calibration cross-check and IP/AB divergence
-#'   validation.  Required when `seed_method = "historical_priors"`.
-#' @param trim_method Character scalar.  `"iqr"` (default), `"mad"`, or
-#'   `"kde"`.  Controls outlier trimming of the \$1 auction pool from
-#'   `league_history$prices` when `is_keeper` column is absent.
+#'   or `NULL`.  Passed to [sgp()] when `sort_by = "sgp"`.  With
+#'   `verbose = TRUE`, also used to warn when the projections' team IP or AB is
+#'   far from the league's past seasons, or when names in its `prices` are not in
+#'   `projections`.
+#' @param trim_method Not available yet; leave it out.
 #' @param multi_pos Character scalar.  `"highest_par"` (default), `"primary"`,
-#'   `"all"`, or `"custom"`.  Controls multi-eligible position assignment.
+#'   or `"custom"`.  Controls multi-eligible position assignment.
 #'   `"highest_par"` moves a multi-eligible batter to the position where the
 #'   player is worth most over replacement.  Categories are added up in z-score
 #'   units, with rate stats weighted by volume, for either `sort_by`.  A move
@@ -127,18 +125,32 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   league.
 #' @param position_assignments Named character vector (`player_id` → position)
 #'   or `NULL` (default).  Starting positions; `multi_pos = "custom"` keeps them
-#'   unchanged.  With `"highest_par"`, a batter with only one eligible position
-#'   that has a slot is always assigned to it.
+#'   unchanged and `"primary"` ignores them.  Without them, `"custom"` gives the
+#'   same positions as `"primary"`.  With `"highest_par"`, a batter with only one
+#'   eligible position that has a slot is always assigned to it.
 #' @param replacement_params Named list.  Override specific entries of
-#'   `default_replacement_params` (e.g., `list(band_width_K = 2L)`).
+#'   [default_replacement_params] (e.g., `list(band_width_K = 2L)`).  Any other
+#'   name is an error.  Where an entry has its own argument (`band_width`,
+#'   `cliff_threshold`, `sp_ip_threshold`, `max_iter`, `tol`), the argument wins
+#'   when it is given.
 #'   `cycle_history_window` (integer, default 5L): depth of the rolling
 #'   assignment-hash history window used to detect assignments that repeat
 #'   without settling (cycles of 2 through N passes) in the
 #'   `multi_pos = "highest_par"` loop.  Longer cycles run until `max_iter`.
 #' @param max_iter Positive integer.  Maximum convergence passes (default `25L`).
-#' @param tol Numeric.  Convergence tolerance in SGP units (default `0.01`).
+#'   Overrides `replacement_params$convergence_max_iter` when given.
+#' @param tol Numeric.  Convergence tolerance: the largest change in any
+#'   replacement stat between two passes, in units of the stat (default `0.01`).
+#'   Overrides `replacement_params$convergence_eps` when given.
 #' @param verbose Logical.  If `TRUE`, emit diagnostic messages and
 #'   verbose-gated warnings.  Default `FALSE`.
+#'
+#' @section Not available yet:
+#' `boundary_method = "playing_time"`, `seed_method = "historical_priors"`,
+#' `boundary_rate_method = "sgp_pool"`, `multi_pos = "all"`,
+#' `catcher_adjustment_method = "partial_offset"`, any `trim_method`, and
+#' `replacement_params$calibration_min_n` are planned but not implemented.  They
+#' stop with an error of class `rotostats_error_not_implemented`.
 #'
 #' @section Missing stats:
 #' A replacement line is the average of the players around the roster boundary
@@ -232,7 +244,7 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'       RP each use the pitchers in that role.}
 #'     \item{`method`}{`"boundary_band"`.}
 #'     \item{`params`}{Named list — convergence info, band/cliff settings,
-#'       iteration count, stat_units.}
+#'       iteration count, stat_units, `multi_pos`.}
 #'   }
 #'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`
 #'   (one per projection row), `rostered` (logical, one per row: inside the
@@ -298,7 +310,7 @@ replacement_level <- function(
   cliff_threshold = 1.5,
   rate_denominators = NULL,
   league_history = NULL,
-  trim_method = "iqr",
+  trim_method = NULL,
   multi_pos = "highest_par",
   position_assignments = NULL,
   replacement_params = list(),
@@ -314,6 +326,19 @@ replacement_level <- function(
 
   checkmate::assert_data_frame(projections, min.rows = 1L)
   checkmate::assert_class(config, "league_config")
+
+  # Before any check of inputs that only these options would need
+  .abort_not_implemented(
+    boundary_method = boundary_method,
+    seed_method = seed_method,
+    boundary_rate_method = boundary_rate_method,
+    catcher_adjustment_method = catcher_adjustment_method,
+    multi_pos = multi_pos,
+    trim_method = trim_method,
+    replacement_params = replacement_params,
+    call = call_env
+  )
+
   checkmate::assert_choice(sort_by, c("zscore", "sgp"))
 
   if (sort_by == "sgp" && is.null(sgp_denominators)) {
@@ -327,19 +352,8 @@ replacement_level <- function(
     )
   }
 
-  checkmate::assert_choice(boundary_method, c("head_count", "playing_time"))
-  checkmate::assert_choice(seed_method, c("hierarchy", "historical_priors"))
-
-  if (seed_method == "historical_priors" && is.null(league_history)) {
-    cli::cli_abort(
-      c(
-        "{.arg league_history} is required when {.code seed_method = \"historical_priors\"}.",
-        "i" = "Supply a {.cls league_history} object or switch to {.code seed_method = \"hierarchy\"}."
-      ),
-      class = "rotostats_error_missing_league_history",
-      call = call_env
-    )
-  }
+  checkmate::assert_choice(boundary_method, "head_count")
+  checkmate::assert_choice(seed_method, "hierarchy")
 
   checkmate::assert_choice(
     positional_adjustment_method,
@@ -382,23 +396,7 @@ replacement_level <- function(
     }
   }
 
-  checkmate::assert_choice(boundary_rate_method, c("raw_ip", "sgp_pool"))
-
-  if (boundary_rate_method == "sgp_pool" && !is.null(sgp_denominators)) {
-    rc_attr <- attr(sgp_denominators, "rate_conversion")
-    if (identical(rc_attr, "fixed_baseline")) {
-      cli::cli_abort(
-        c(
-          "{.arg sgp_denominators} uses {.val fixed_baseline} rate conversion, which is incompatible with {.code boundary_rate_method = \"sgp_pool\"}.",
-          "i" = "The {.val sgp_pool} ranking method requires pool-blended denominator units.",
-          "i" = "Fix: re-run {.fn sgp_denominators} with {.code rate_conversion = \"blended_pool\"}, or switch to {.code boundary_rate_method = \"raw_ip\"}."
-        ),
-        class = "rotostats_error_rate_method_mismatch",
-        call = call_env
-      )
-    }
-  }
-
+  checkmate::assert_choice(boundary_rate_method, "raw_ip")
   checkmate::assert_choice(cliff_method, c("mad", "fisher_jenks", "gap_ratio"))
 
   if (cliff_method == "gap_ratio") {
@@ -407,31 +405,38 @@ replacement_level <- function(
 
   checkmate::assert_choice(
     catcher_adjustment_method,
-    c("split_pool", "positional_default", "partial_offset", "none")
+    c("split_pool", "positional_default", "none")
   )
 
-  checkmate::assert_number(sp_ip_threshold, lower = 0, finite = TRUE)
   checkmate::assert_flag(normalize_to_season)
-
-  if (!is.null(band_width)) {
-    checkmate::assert_int(band_width, lower = 1L)
-  }
-
-  checkmate::assert_number(cliff_threshold, lower = 0)
 
   if (!is.null(rate_denominators)) {
     checkmate::assert_character(rate_denominators, names = "named")
   }
 
-  checkmate::assert_choice(trim_method, c("iqr", "mad", "kde"))
-  checkmate::assert_choice(
-    multi_pos,
-    c("highest_par", "primary", "all", "custom")
-  )
-  checkmate::assert_int(max_iter, lower = 1L)
-  checkmate::assert_number(tol, lower = 0)
+  checkmate::assert_choice(multi_pos, c("highest_par", "primary", "custom"))
   checkmate::assert_flag(verbose)
-  checkmate::assert_list(replacement_params)
+
+  # -------------------------------------------------------------------------
+  # §5.1  Parameter resolution
+  # An argument left at its default gives way to `replacement_params`.
+  # -------------------------------------------------------------------------
+  params <- .resolve_replacement_params(
+    replacement_params,
+    given = list(
+      band_width = band_width,
+      cliff_threshold = if (!missing(cliff_threshold)) cliff_threshold,
+      sp_ip_threshold = if (!missing(sp_ip_threshold)) sp_ip_threshold,
+      max_iter = if (!missing(max_iter)) max_iter,
+      tol = if (!missing(tol)) tol
+    ),
+    call = call_env
+  )
+  K <- as.integer(params$band_width_K)
+  cliff_thr <- params$cliff_threshold
+  sp_ip_threshold <- params$sp_ip_threshold
+  max_iter <- params$convergence_max_iter
+  tol <- params$convergence_eps
 
   # -------------------------------------------------------------------------
   # §4.1 steps 27-32: Column validation
@@ -587,25 +592,6 @@ replacement_level <- function(
   }
 
   # -------------------------------------------------------------------------
-  # §5.1  Parameter resolution
-  # -------------------------------------------------------------------------
-  params <- utils::modifyList(default_replacement_params, replacement_params)
-
-  checkmate::assert_int(
-    params$cycle_history_window,
-    lower = 2L,
-    upper = 50L,
-    .var.name = "replacement_params$cycle_history_window"
-  )
-
-  K <- if (!is.null(band_width)) {
-    as.integer(band_width)
-  } else {
-    as.integer(params$band_width_K)
-  }
-  cliff_thr <- cliff_threshold # top-level arg always wins
-
-  # -------------------------------------------------------------------------
   # §5.2  SP/RP role inference and swingman flagging
   # -------------------------------------------------------------------------
   role_info <- infer_pitcher_roles(projections, sp_ip_threshold)
@@ -640,7 +626,6 @@ replacement_level <- function(
       league_history = league_history,
       config = config,
       params = params,
-      trim_method = trim_method,
       verbose = verbose,
       call_env = call_env
     )
@@ -688,8 +673,6 @@ replacement_level <- function(
   # -------------------------------------------------------------------------
   # §5.4  Pass 1 seed
   # -------------------------------------------------------------------------
-  scarcity_order <- c("C", "SS", "2B", "3B", "1B", "OF")
-
   # Seed: assign each player to a primary position that matches a key in
   # replacement_stats. resolve_seed_pos() handles the DH-only-in-no-DH-
   # league fallback so batter labels always match replacement_stats keys.
@@ -1298,6 +1281,7 @@ replacement_level <- function(
     band_width = K,
     cliff_threshold = cliff_thr,
     sort_by = sort_by,
+    multi_pos = multi_pos,
     stat_units = stat_units,
     catcher_adjustment_method = catcher_adjustment_method,
     method = "boundary_band"
@@ -1709,11 +1693,10 @@ replacement_from_prices <- function(
   league_history,
   config,
   params,
-  trim_method,
   verbose,
   call_env
 ) {
-  # $1 calibration check and IP/AB divergence
+  # Prices are only checked for columns and, when verbose, unmatched names
   if (!is.null(league_history$prices)) {
     prices_df <- league_history$prices
     names(prices_df) <- toupper(names(prices_df))

@@ -5,24 +5,37 @@
 \alias{default_replacement_params}
 \title{Default parameters for replacement_level()}
 \format{
-A named list with ten elements: \code{band_width_K} (integer, default
-3L, band half-width K), \code{cliff_threshold} (numeric, default 1.5, MAD
-threshold multiplier), \code{cliff_min_n} (integer, default 4L, minimum lower
-band players for cliff detection), \code{sp_ip_threshold} (numeric, default
-100, IP cutoff for SP vs. RP inference), \code{sp_rp_split_default} (named
-numeric, default c(SP=0.60, RP=0.40)), \code{ip_ab_divergence_tol} (numeric,
-default 0.15, fractional IP/AB divergence tolerance),
-\code{calibration_min_n} (integer, default 15L, minimum dollar-one pool
-size), \code{convergence_eps} (numeric, default 0.01, SGP convergence
-tolerance), \code{convergence_max_iter} (integer, default 25L, max passes),
-\code{cycle_history_window} (integer, default 5L, rolling assignment-hash
-history window depth for higher-order cycle detection).
+A named list with nine elements.  Those marked with an argument name
+can also be set by that argument of \code{replacement_level()}, which wins when
+both are given.
+\describe{
+\item{\code{band_width_K}}{Integer, default 3L.  Band half-width K
+(\code{band_width}).}
+\item{\code{cliff_threshold}}{Numeric, default 1.5.  Smallest gap that counts
+as a cliff with \code{cliff_method = "mad"}, in MADs (\code{cliff_threshold}).}
+\item{\code{cliff_min_n}}{Integer, default 4L.  Fewest players below the
+boundary for cliff detection to run.}
+\item{\code{sp_ip_threshold}}{Numeric, default 100.  IP cutoff for SP vs. RP
+inference (\code{sp_ip_threshold}).}
+\item{\code{sp_rp_split_default}}{Named numeric, default
+\code{c(SP = 0.60, RP = 0.40)}; must add up to 1.  Splits \code{pitcher_slots}
+when the league gives a single number.}
+\item{\code{ip_ab_divergence_tol}}{Numeric, default 0.15.  How far, as a
+fraction, projected team IP or AB may be from \code{league_history} before
+\code{verbose = TRUE} warns about it.}
+\item{\code{convergence_eps}}{Numeric, default 0.01.  Convergence tolerance
+(\code{tol}).}
+\item{\code{convergence_max_iter}}{Integer, default 25L.  Maximum passes
+(\code{max_iter}).}
+\item{\code{cycle_history_window}}{Integer from 2 to 50, default 5L.  How many
+passes back repeated position assignments are looked for.}
+}
 }
 \usage{
 default_replacement_params
 }
 \description{
-Named list of all numeric constants used by \code{replacement_level()}.
+Named list of the numeric constants used by \code{replacement_level()}.
 Override specific entries via \code{replacement_params = list(band_width_K = 2L)}.
 }
 \seealso{

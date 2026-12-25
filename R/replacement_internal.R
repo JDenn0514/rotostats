@@ -65,6 +65,66 @@ format_replacement_output <- function(
 
 # ---------------------------------------------------------------------------
 
+# .abort_not_implemented()
+# Abort when replacement_level() is asked for an option that is designed but not
+# built. All such options in the call are named at once.
+#
+# Args:
+#   boundary_method, ..., multi_pos  the replacement_level() arguments
+#   trim_method          only NULL, the default, works
+#   replacement_params   the caller's list; only looked at for entries that are
+#                        not built
+#   call                 environment the error is reported from
+
+#' @noRd
+.abort_not_implemented <- function(
+  boundary_method,
+  seed_method,
+  boundary_rate_method,
+  catcher_adjustment_method,
+  multi_pos,
+  trim_method,
+  replacement_params,
+  call
+) {
+  requested <- c(
+    if (identical(boundary_method, "playing_time")) {
+      "{.code boundary_method = \"playing_time\"}: use {.val head_count}."
+    },
+    if (identical(seed_method, "historical_priors")) {
+      "{.code seed_method = \"historical_priors\"}: use {.val hierarchy}."
+    },
+    if (identical(boundary_rate_method, "sgp_pool")) {
+      "{.code boundary_rate_method = \"sgp_pool\"}: use {.val raw_ip}."
+    },
+    if (identical(catcher_adjustment_method, "partial_offset")) {
+      "{.code catcher_adjustment_method = \"partial_offset\"}: use {.val split_pool}, {.val positional_default} or {.val none}."
+    },
+    if (identical(multi_pos, "all")) {
+      "{.code multi_pos = \"all\"}: use {.val highest_par}, {.val primary} or {.val custom}."
+    },
+    if (!is.null(trim_method)) {
+      "{.arg trim_method}: leave it out."
+    },
+    if ("calibration_min_n" %in% names(replacement_params)) {
+      "{.code replacement_params$calibration_min_n}: leave it out."
+    }
+  )
+  if (length(requested) == 0L) {
+    return(invisible())
+  }
+  cli::cli_abort(
+    c(
+      "{.fn replacement_level} does not support {cli::qty(length(requested))}{?this option/these options} yet.",
+      stats::setNames(requested, rep("x", length(requested)))
+    ),
+    class = "rotostats_error_not_implemented",
+    call = call
+  )
+}
+
+# ---------------------------------------------------------------------------
+
 # .pitcher_slots_by_role()
 # SP and RP slots per team. A single total is split by `split`, rounded to whole
 # SP slots, with the rest going to RP. Everything in replacement_level() that

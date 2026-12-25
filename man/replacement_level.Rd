@@ -23,7 +23,7 @@ replacement_level(
   cliff_threshold = 1.5,
   rate_denominators = NULL,
   league_history = NULL,
-  trim_method = "iqr",
+  trim_method = NULL,
   multi_pos = "highest_par",
   position_assignments = NULL,
   replacement_params = list(),
@@ -67,17 +67,14 @@ across projected stats; or \code{"sgp"} — total SGP from \code{sgp()}.  When
 \item{sgp_denominators}{An \code{sgp_denominators} S3 object from
 \code{sgp_denominators()}.  Required when \code{sort_by = "sgp"}, and when
 \code{positional_adjustment_method = "sgp"}, where it must cover every scored
-category.  Also used when \code{boundary_rate_method = "sgp_pool"}.}
+category.}
 
-\item{boundary_method}{Character scalar.  \code{"head_count"} (default) —
-boundary at \verb{n_teams × roster_slots[pos]}; or \code{"playing_time"} —
-boundary at the player whose cumulative PA/IP crosses the league
-deployment threshold.}
+\item{boundary_method}{Character scalar.  \code{"head_count"}: the boundary is at
+\verb{n_teams × roster_slots[pos]} players.  The only method available.}
 
-\item{seed_method}{Character scalar.  \code{"hierarchy"} (default) — pass-1
-seed uses scarcity ordering C > SS > 2B > 3B > 1B > OF; or
-\code{"historical_priors"} — seeds from \code{league_history} replacement-level
-z-scores (requires \code{league_history}).}
+\item{seed_method}{Character scalar.  \code{"hierarchy"}: on the first pass each
+player is at the first listed position that has a slot in the league, unless
+\code{position_assignments} says otherwise.  The only method available.}
 
 \item{positional_adjustment_method}{Character scalar.
 \code{"fvarz"} (default), \code{"sgp"}, \code{"dollar"}, or \code{"posblend"}.  Controls
@@ -88,14 +85,12 @@ adjustments.}
 \code{positional_adjustment_method = "posblend"}.  0 compares positions with
 their slot-weighted average, 1 with their unweighted average.}
 
-\item{boundary_rate_method}{Character scalar.  \code{"raw_ip"} (default) —
+\item{boundary_rate_method}{Character scalar.  \code{"raw_ip"}:
 rate stats are ranked by volume-weighted contribution, such as
 \verb{(replacement ERA - ERA) * IP} or \verb{(AVG - replacement AVG) * AB}, so a
 great rate over a few innings counts for little.  The first pass measures
 against the pool's average rate; later passes measure against the first
-pass's replacement rate at the player's position.  Or
-\code{"sgp_pool"} — pool-marginal method (requires \code{sgp_denominators}
-calibrated with \code{rate_conversion = "blended_pool"}).}
+pass's replacement rate at the player's position.  The only method available.}
 
 \item{cliff_method}{Character scalar.  \code{"mad"} (default), \code{"fisher_jenks"},
 or \code{"gap_ratio"}.  How a cliff is found; see the section on cliff
@@ -105,12 +100,15 @@ detection.}
 counts as a cliff with \code{cliff_method = "gap_ratio"}, as a share of the
 band's range (default \code{0.375}).}
 
-\item{catcher_adjustment_method}{Character scalar.  \code{"split_pool"}
-(default), \code{"positional_default"}, \code{"partial_offset"}, or \code{"none"}.
-Controls catcher-specific scarcity-premium override.}
+\item{catcher_adjustment_method}{Character scalar.  How the catcher's
+positional adjustment is treated.  \code{"split_pool"} (default): catchers are a
+separate pool, left out of the shift to a zero sum.
+\code{"positional_default"}: treated like any other batter.  \code{"none"}: 0.}
 
-\item{sp_ip_threshold}{Numeric.  IP cutoff for SP vs. RP inference when
-no \code{role} column is present (default \code{100}).}
+\item{sp_ip_threshold}{Numeric.  Projected IP from which a pitcher counts as
+an SP (default \code{100}).  Used for pitchers whose eligibility lists neither SP
+nor RP, when there is no \code{role} column.  Overrides
+\code{replacement_params$sp_ip_threshold} when given.}
 
 \item{normalize_to_season}{Logical.  If \code{TRUE}, normalize counting stats
 and playing time to full-season baselines (batters 600 PA, or 550 AB when
@@ -126,22 +124,22 @@ normalized, not the projections, so the result can't be used with \code{\link[=z
 
 \item{cliff_threshold}{Numeric.  Smallest gap that counts as a cliff with
 \code{cliff_method = "mad"}, in units of the band's \code{\link[stats:mad]{stats::mad()}} (default
-\code{1.5}).  Overrides \code{replacement_params$cliff_threshold}.}
+\code{1.5}).  Overrides \code{replacement_params$cliff_threshold} when given.}
 
 \item{rate_denominators}{Named character vector or \code{NULL}.  Extends or
 overrides the built-in rate-stat denominator lookup (see
 \code{\link[=rate_stat_denominators]{rate_stat_denominators()}}).}
 
 \item{league_history}{A \code{league_history} object from \code{league_history()}
-or \code{NULL}.  Used for \$1 calibration cross-check and IP/AB divergence
-validation.  Required when \code{seed_method = "historical_priors"}.}
+or \code{NULL}.  Passed to \code{\link[=sgp]{sgp()}} when \code{sort_by = "sgp"}.  With
+\code{verbose = TRUE}, also used to warn when the projections' team IP or AB is
+far from the league's past seasons, or when names in its \code{prices} are not in
+\code{projections}.}
 
-\item{trim_method}{Character scalar.  \code{"iqr"} (default), \code{"mad"}, or
-\code{"kde"}.  Controls outlier trimming of the \$1 auction pool from
-\code{league_history$prices} when \code{is_keeper} column is absent.}
+\item{trim_method}{Not available yet; leave it out.}
 
 \item{multi_pos}{Character scalar.  \code{"highest_par"} (default), \code{"primary"},
-\code{"all"}, or \code{"custom"}.  Controls multi-eligible position assignment.
+or \code{"custom"}.  Controls multi-eligible position assignment.
 \code{"highest_par"} moves a multi-eligible batter to the position where the
 player is worth most over replacement.  Categories are added up in z-score
 units, with rate stats weighted by volume, for either \code{sort_by}.  A move
@@ -151,19 +149,26 @@ league.}
 
 \item{position_assignments}{Named character vector (\code{player_id} → position)
 or \code{NULL} (default).  Starting positions; \code{multi_pos = "custom"} keeps them
-unchanged.  With \code{"highest_par"}, a batter with only one eligible position
-that has a slot is always assigned to it.}
+unchanged and \code{"primary"} ignores them.  Without them, \code{"custom"} gives the
+same positions as \code{"primary"}.  With \code{"highest_par"}, a batter with only one
+eligible position that has a slot is always assigned to it.}
 
 \item{replacement_params}{Named list.  Override specific entries of
-\code{default_replacement_params} (e.g., \code{list(band_width_K = 2L)}).
+\link{default_replacement_params} (e.g., \code{list(band_width_K = 2L)}).  Any other
+name is an error.  Where an entry has its own argument (\code{band_width},
+\code{cliff_threshold}, \code{sp_ip_threshold}, \code{max_iter}, \code{tol}), the argument wins
+when it is given.
 \code{cycle_history_window} (integer, default 5L): depth of the rolling
 assignment-hash history window used to detect assignments that repeat
 without settling (cycles of 2 through N passes) in the
 \code{multi_pos = "highest_par"} loop.  Longer cycles run until \code{max_iter}.}
 
-\item{max_iter}{Positive integer.  Maximum convergence passes (default \code{25L}).}
+\item{max_iter}{Positive integer.  Maximum convergence passes (default \code{25L}).
+Overrides \code{replacement_params$convergence_max_iter} when given.}
 
-\item{tol}{Numeric.  Convergence tolerance in SGP units (default \code{0.01}).}
+\item{tol}{Numeric.  Convergence tolerance: the largest change in any
+replacement stat between two passes, in units of the stat (default \code{0.01}).
+Overrides \code{replacement_params$convergence_eps} when given.}
 
 \item{verbose}{Logical.  If \code{TRUE}, emit diagnostic messages and
 verbose-gated warnings.  Default \code{FALSE}.}
@@ -193,7 +198,7 @@ vector of within-position SD / global SD per scored category.  SP and
 RP each use the pitchers in that role.}
 \item{\code{method}}{\code{"boundary_band"}.}
 \item{\code{params}}{Named list — convergence info, band/cliff settings,
-iteration count, stat_units.}
+iteration count, stat_units, \code{multi_pos}.}
 }
 Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments}
 (one per projection row), \code{rostered} (logical, one per row: inside the
@@ -221,6 +226,15 @@ genuine talent gaps.  An internal iteration loop (controlled by
 \code{max_iter} and \code{tol}) resolves the circularity between player ranking and
 replacement level when \code{sort_by = "sgp"} or \code{multi_pos = "highest_par"}.
 }
+\section{Not available yet}{
+
+\code{boundary_method = "playing_time"}, \code{seed_method = "historical_priors"},
+\code{boundary_rate_method = "sgp_pool"}, \code{multi_pos = "all"},
+\code{catcher_adjustment_method = "partial_offset"}, any \code{trim_method}, and
+\code{replacement_params$calibration_min_n} are planned but not implemented.  They
+stop with an error of class \code{rotostats_error_not_implemented}.
+}
+
 \section{Missing stats}{
 
 A replacement line is the average of the players around the roster boundary
