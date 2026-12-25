@@ -39,7 +39,8 @@ order in the blended-pool SGP formula.}
 \item{\code{pool_type}}{Character scalar. Either \code{"pitcher"} (pool sized from
 \code{pool_sizes(config)$pitchers} and selected by descending IP) or
 \code{"batter"} (pool sized from \code{pool_sizes(config)$batters} and selected
-by descending AB or the entry's \code{denominator_col}).}
+by descending AB or the entry's \code{denominator_col}). The pool holds only
+players on that side.}
 }
 
 Pass a list of the same shape as \code{rate_stat_formulas} to \code{\link[=sgp]{sgp()}} to

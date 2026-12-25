@@ -38,16 +38,20 @@
 #' Pool constants are derived once from the top-`pool_size_p` pitchers (for
 #' entries with `pool_type = "pitcher"`) or top-`pool_size_b` batters (for
 #' entries with `pool_type = "batter"`) by the registry's `denominator_col`.
+#' Only players on the category's own side are eligible, so batters' walks never
+#' enter the SO/BB pool. Players whose side is unknown join a pool only when no
+#' player is known to be on that side.
 #' Pool sizes come from `pool_sizes(league_config)` and therefore reflect
-#' the league's roster structure. The pool is then scaled to one average
-#' team, because SGP denominators measure gaps between teams.
+#' the league's roster structure. Pool players with a missing rate are left out
+#' of both sums below. The pool is then scaled to one average team, because SGP
+#' denominators measure gaps between teams.
 #'
 #' For each scored rate stat c with registry entry f the per-player formula
 #' is:
 #'
 #' \preformatted{
 #'   player_num = f$numerator_fn(projections[[c]], projections[[f$denominator_col]])
-#'   team_share = slots_per_team / players_in_pool
+#'   team_share = slots_per_team / pool players with a rate and playing time
 #'   pool_num   = team_share * sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
 #'   pool_denom = team_share * sum( pool[[f$denominator_col]] )
 #'   blended    = (pool_num + player_num) * f$scale / (pool_denom + player_denom)
@@ -61,6 +65,10 @@
 #' used. The direction flag encodes whether higher or lower rate values
 #' help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 #' `"inverse"`; AVG and K/9 are `"standard"`).
+#'
+#' OPS is the sum of two such marginals, OBP weighted by PA and SLG weighted by
+#' AB. Each is measured against its own pool's average rather than against
+#' `league_history`, whether or not OBP or SLG is also scored.
 #'
 #' ## Category direction
 #'
@@ -545,7 +553,8 @@ sgp <- function(
 
   # 10c. Compute weighted means for each scored rate stat.
   # Multi-component entries (e.g., OPS) are skipped here; their component
-  # baselines are derived from the projection pool in Step 11.
+  # baselines always come from the projection pool, even when a component is
+  # itself scored, so that sgp_OPS does not depend on the other categories.
   baselines <- list()
   for (cat in setdiff(rate_cats, missing_cats)) {
     f <- effective_registry[[cat]]
@@ -582,73 +591,42 @@ sgp <- function(
     }
   }
 
-  # 11b. Build one pool per unique (pool_type, denominator_col) across the
-  # scored rate stats, then compute the pool denominator sum and per-cat
-  # pool numerator. Pools are keyed by denominator_col because in practice
-  # pool_type is determined by denominator_col (IP=pitcher, AB/PA=batter).
-  pool_meta <- list() # keyed by denominator_col; stores players df + denom total
-  pool_num <- list() # keyed by rate-stat name; stores numerator total
+  # 11b. One pool per side and denominator column: both sides can share a
+  # column name (BB is walks drawn for batters, walks allowed for pitchers).
+  pools <- list()
+  # Per-team numerator and denominator totals, keyed by category. Multi-component
+  # entries (e.g., OPS) hold one set of totals per component.
+  pool_totals <- list()
 
   for (cat in setdiff(rate_cats, missing_cats)) {
     f <- effective_registry[[cat]]
-    # Multi-component entries (e.g., OPS) are built separately below.
-    if (!is.null(f$components)) next
-    key <- f$denominator_col
-
-    if (is.null(pool_meta[[key]])) {
-      pool_size <- if (identical(f$pool_type, "pitcher")) {
-        pool_size_p
-      } else {
-        pool_size_b
-      }
-      pool_meta[[key]] <- .team_pool(
-        projections, key, pool_size, league_config$n_teams
-      )
-    }
-
-    players_df <- pool_meta[[key]]$players
-    src_col <- .resolve_source_col(effective_registry, cat)
-    # If the rate column is not in the pool df (shouldn't happen — caught
-    # earlier by missing_cats and denominator validation — but be defensive),
-    # treat numerator total as 0 so blended reduces to pool-only.
-    if (src_col %in% names(players_df)) {
-      pool_num[[cat]] <- sum(
-        f$numerator_fn(players_df[[src_col]], players_df[[key]]),
-        na.rm = TRUE
-      ) * pool_meta[[key]]$team_share
+    parts <- if (is.null(f$components)) {
+      stats::setNames(list(f), .resolve_source_col(effective_registry, cat))
     } else {
-      pool_num[[cat]] <- 0
+      f$components
     }
-  }
 
-  # Build pool_meta and baselines for multi-component entry children.
-  # Each child's baseline is pool_num / pool_denom (projection-pool average).
-  # This runs after the single-component pool is built so that shared
-  # denominator_cols (e.g., AB) are not double-initialised.
-  for (cat in setdiff(rate_cats, missing_cats)) {
-    f <- effective_registry[[cat]]
-    if (is.null(f$components)) next
-    pool_size <- if (identical(f$pool_type, "pitcher")) pool_size_p else pool_size_b
-    for (child_name in names(f$components)) {
-      child     <- f$components[[child_name]]
-      denom_col <- child$denominator_col
-      if (!(child_name %in% names(projections)) ||
-          !(denom_col %in% names(projections))) next
-      if (is.null(pool_meta[[denom_col]])) {
-        pool_meta[[denom_col]] <- .team_pool(
-          projections, denom_col, pool_size, league_config$n_teams
+    totals <- list()
+    for (rate_col in names(parts)) {
+      part <- parts[[rate_col]]
+      denom_col <- part$denominator_col
+      # Absent component columns are reported by .compute_multicomponent_sgp().
+      if (!all(c(rate_col, denom_col) %in% names(projections))) next
+      key <- paste(f$pool_type, denom_col)
+      if (is.null(pools[[key]])) {
+        pools[[key]] <- .team_pool(
+          projections,
+          denom_col,
+          if (identical(f$pool_type, "pitcher")) pool_size_p else pool_size_b,
+          league_config$n_teams,
+          side = f$pool_type
         )
       }
-      if (is.null(baselines[[child_name]])) {
-        pool_df      <- pool_meta[[denom_col]]$players
-        num_total    <- sum(
-          child$numerator_fn(pool_df[[child_name]], pool_df[[denom_col]]),
-          na.rm = TRUE
-        ) * pool_meta[[denom_col]]$team_share
-        denom_total  <- pool_meta[[denom_col]]$denom_total
-        baselines[[child_name]] <- num_total * child$scale / denom_total
-      }
+      totals[[rate_col]] <- .rate_totals(
+        pools[[key]], rate_col, denom_col, part$numerator_fn
+      )
     }
+    pool_totals[[cat]] <- if (is.null(f$components)) totals[[1L]] else totals
   }
 
   # -------------------------------------------------------------------------
@@ -716,8 +694,7 @@ sgp <- function(
         cat          = cat,
         entry        = f,
         projections  = projections,
-        pool_meta    = pool_meta,
-        baselines    = baselines,
+        totals       = pool_totals[[cat]],
         denominators = denominators,
         n_players    = n_players,
         row_side     = row_side
@@ -759,8 +736,8 @@ sgp <- function(
     src_col <- .resolve_source_col(effective_registry, cat)
     player_rate <- projections[[src_col]]
     player_num <- f$numerator_fn(player_rate, player_denom)
-    denom_total <- pool_meta[[denom_col]]$denom_total
-    num_total <- pool_num[[cat]]
+    denom_total <- pool_totals[[cat]]$denom
+    num_total <- pool_totals[[cat]]$num
 
     blended <- (num_total + player_num) * f$scale / (denom_total + player_denom)
     baseline <- baselines[[cat]]
@@ -807,22 +784,54 @@ sgp <- function(
 # scale it to one average team. SGP denominators are gaps between teams, so a
 # player's marginal effect must be measured on a single team's rate.
 #
+# `side` ("batter" or "pitcher") limits the pool to rows scored on that side,
+# "two_way" rows included. Rows of unknown side are used only when no row is
+# known to be on `side`; par()'s replacement rows are such rows, and must not
+# shift the pool that players are measured against.
+#
+# Returns: list(players, team_slots, team_share, denom_total); denom_total is
+# per team.
+#' @noRd
+.team_pool <- function(projections, volume_col, pool_size, n_teams,
+                       side = NULL) {
+  if (!is.null(side)) {
+    row_side <- .player_side(projections)
+    eligible <- row_side %in% c(side, "two_way")
+    if (!any(eligible)) eligible <- is.na(row_side)
+    projections <- projections[eligible, , drop = FALSE]
+  }
+  top <- head(order(projections[[volume_col]], decreasing = TRUE), pool_size)
+  .scale_to_team(
+    projections[top, , drop = FALSE], volume_col, pool_size / n_teams
+  )
+}
+
 # team_share is slots-per-team / players-in-pool: 1 / n_teams when the pool is
 # full, and still a full team's volume when fewer players are projected.
-#
-# Returns: list(players, team_share, denom_total); denom_total is per team.
 #' @noRd
-.team_pool <- function(projections, volume_col, pool_size, n_teams) {
-  top <- head(order(projections[[volume_col]], decreasing = TRUE), pool_size)
-  players <- projections[top, , drop = FALSE]
+.scale_to_team <- function(players, volume_col, team_slots) {
   volume <- players[[volume_col]]
   n_players <- sum(!is.na(volume) & volume > 0)
-  team_share <- if (n_players > 0L) (pool_size / n_teams) / n_players else 0
+  team_share <- if (n_players > 0L) team_slots / n_players else 0
   list(
     players = players,
+    team_slots = team_slots,
     team_share = team_share,
     denom_total = sum(volume, na.rm = TRUE) * team_share
   )
+}
+
+# Per-team numerator and denominator of one rate stat over a .team_pool().
+# Players with a missing rate are dropped from both; the rest are scaled back up
+# to a full team's volume.
+#' @noRd
+.rate_totals <- function(pool, rate_col, volume_col, numerator_fn) {
+  num <- numerator_fn(pool$players[[rate_col]], pool$players[[volume_col]])
+  used <- !is.na(num)
+  scaled <- .scale_to_team(
+    pool$players[used, , drop = FALSE], volume_col, pool$team_slots
+  )
+  list(num = sum(num[used]) * scaled$team_share, denom = scaled$denom_total)
 }
 
 # ---------------------------------------------------------------------------
@@ -833,13 +842,12 @@ sgp <- function(
 #'
 #' Each component's blended-pool marginal is computed independently, then
 #' summed and divided by the top-level denominator (from `denominators`).
-#' Component baselines and pool totals must already be populated in
-#' `baselines` and `pool_meta` before this function is called.
+#' `totals` holds each component's .rate_totals(), named by component. Each
+#' component's baseline is its own pool average.
 #'
 #' @noRd
-.compute_multicomponent_sgp <- function(cat, entry, projections, pool_meta,
-                                        baselines, denominators, n_players,
-                                        row_side) {
+.compute_multicomponent_sgp <- function(cat, entry, projections, totals,
+                                        denominators, n_players, row_side) {
   marginal_total <- rep(0, n_players)
 
   for (child_name in names(entry$components)) {
@@ -865,20 +873,12 @@ sgp <- function(
     player_denom <- projections[[denom_col]]
     player_num   <- child$numerator_fn(player_rate, player_denom)
 
-    denom_total <- pool_meta[[denom_col]]$denom_total
-    # Numerator and denominator must come from the same pool of players.
-    pool_df     <- pool_meta[[denom_col]]$players
-    num_total   <- sum(child$numerator_fn(
-      pool_df[[child_name]],
-      pool_df[[denom_col]]
-    ), na.rm = TRUE) * pool_meta[[denom_col]]$team_share
+    num_total   <- totals[[child_name]]$num
+    denom_total <- totals[[child_name]]$denom
 
     blended  <- (num_total + player_num) * child$scale /
                   (denom_total + player_denom)
-    baseline <- baselines[[child_name]]
-    if (is.null(baseline)) {
-      baseline <- num_total * child$scale / denom_total
-    }
+    baseline <- num_total * child$scale / denom_total
 
     marginal_total <- marginal_total + (blended - baseline)
   }
