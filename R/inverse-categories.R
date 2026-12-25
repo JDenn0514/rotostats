@@ -2,6 +2,9 @@
 #
 # Exports:
 #   inverse_categories()    (function; returns INVERSE_CATEGORIES)
+#
+# Internal:
+#   .effective_inverse_categories()  (a league's lower-is-better set)
 
 # ---------------------------------------------------------------------------
 # Internal constant
@@ -43,8 +46,10 @@ INVERSE_CATEGORIES <- c(
 #' inputs (e.g. "xFIP") are uppercased by [league_config()] and
 #' [sgp_denominators()] before matching against this list. Declare a
 #' custom set via
-#' [league_config()]'s `inverse_categories` argument and pass the config
-#' to [sgp_denominators()].
+#' [league_config()]'s `inverse_categories` argument. A declared set replaces
+#' this list in [sgp_denominators()], [sgp()], [par()], [zaa()], [zar()],
+#' [pvm()] and [replacement_level()], so include every lower-is-better
+#' category the league scores (e.g. `c("ERA", "WHIP", "L")`).
 #'
 #' @return A character vector of category names (all uppercase). The exact
 #'   contents are the package's current starter list; use [league_config()]
@@ -57,3 +62,15 @@ INVERSE_CATEGORIES <- c(
 #'
 #' @export
 inverse_categories <- function() INVERSE_CATEGORIES
+
+# ---------------------------------------------------------------------------
+# .effective_inverse_categories()
+# ---------------------------------------------------------------------------
+
+# Lower-is-better categories for a league: `config$inverse_categories` when
+# declared (a full replacement), else the package default. Uppercase.
+#' @noRd
+.effective_inverse_categories <- function(config) {
+  declared <- config$inverse_categories
+  if (length(declared) > 0L) toupper(declared) else INVERSE_CATEGORIES
+}

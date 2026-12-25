@@ -75,23 +75,25 @@ Computes per-player, per-category z-scores above the within-position average
 for rotisserie baseball projection data. The anchor is the position mean:
 a player at the position mean gets \code{total_zaa = 0}.
 
-Rate stats (ERA, WHIP, and all \code{INVERSE_CATEGORIES}, plus AVG) receive a
+Rate stats (ERA, WHIP, AVG, and the rest of \code{\link[=rate_stat_formulas]{rate_stat_formulas()}}) receive a
 two-step volume-weighted treatment: a raw z-score is computed from the
 unweighted mean and SD, then multiplied by the player's volume statistic
 (IP for ERA/WHIP-family; AB for AVG) and re-standardized using the
-population SD of those volume-weighted values within the pool. ERA and
-WHIP z-scores are negated so that positive z = positive standings
-contribution.
+population SD of those volume-weighted values within the pool.
 
 Counting stats (HR, R, RBI, SB, K, W, SV, HLD, QS, SVHD, etc.) use the
 unweighted population mean and SD directly.
+
+Lower-is-better categories are negated so that positive z = positive
+standings contribution (see Sign convention).
 }
 \section{Sign convention}{
 
-ERA, WHIP, and all \code{\link[=inverse_categories]{inverse_categories()}} are negated: a positive z-score
-means a positive contribution to standings. AVG and all counting stats are
-NOT negated. Column names do not encode direction; consumers must respect this
-convention.
+Lower-is-better categories, rate or counting, are negated: a positive z-score
+always means a positive contribution to standings. They are the config's
+\code{inverse_categories} when declared in \code{\link[=league_config]{league_config()}} (which replaces the
+default list), else \code{\link[=inverse_categories]{inverse_categories()}}. Column names do not encode
+direction; consumers must respect this convention.
 }
 
 \section{Pool definition}{

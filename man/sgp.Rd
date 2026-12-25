@@ -98,6 +98,9 @@ division applied across all players at once:
 
 \deqn{SGP[i, c] = projected[i, c] \;/\; denominator[c]}
 
+Lower-is-better counting categories (e.g. L) are negated, so more of the stat
+always means a lower SGP. See Category direction.
+
 No player-level loop is used; computation is fully vectorized.
 }
 
@@ -137,6 +140,15 @@ most recent non-excluded year. A \code{cli_inform()} message names the year
 used. The direction flag encodes whether higher or lower rate values
 help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 \code{"inverse"}; AVG and K/9 are \code{"standard"}).
+}
+
+\subsection{Category direction}{
+
+When \code{league_config} declares \code{inverse_categories}, that set alone decides
+which categories, rate or counting, are lower-is-better, and it takes
+precedence over the registry's \code{direction}. Include ERA, WHIP and the like in
+it if the league scores them. Otherwise rate stats use the registry's
+\code{direction} and counting stats use \code{\link[=inverse_categories]{inverse_categories()}}.
 }
 
 \subsection{Column names}{
