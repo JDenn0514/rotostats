@@ -1067,7 +1067,7 @@ test_that("FIP SGP is negative when a pitcher's FIP is well above pool average (
   )
 })
 
-test_that("K/9 produces sgp_k_per_9 column with slash-safe sanitization", {
+test_that("K/9 column keeps the category name and scores high K/9 as positive", {
   cats <- c("K/9")
   denoms <- make_denominators(cats, values = stats::setNames(0.20, "K/9"))
   lh <- make_league_history_extended(
@@ -1092,14 +1092,13 @@ test_that("K/9 produces sgp_k_per_9 column with slash-safe sanitization", {
     league_config = lc
   ))
 
-  expect_true("sgp_k_per_9" %in% names(result))
-  expect_false("sgp_K/9" %in% names(result))
+  expect_true("sgp_K/9" %in% names(result))
   # K/9 is higher-is-better (standard direction)
   # A pitcher with K/9 = 10.5 (above pool ~8.7) should have positive SGP
   expect_gt(
-    result$sgp_k_per_9[1L],
+    result[["sgp_K/9"]][1L],
     0,
-    label = "elite K/9 pitcher should have positive sgp_k_per_9 (standard direction)"
+    label = "elite K/9 pitcher should have positive sgp_K/9 (standard direction)"
   )
 })
 
@@ -1136,7 +1135,9 @@ test_that("user override: custom rate stat with PA denominator computes sgp colu
       ERA = rep(4.0, 4L),
       WHIP = rep(1.25, 4L),
       AVG = c(0.260, 0.265, 0.258, 0.262),
-      MYSTAT = c(0.330, 0.340, 0.325, 0.335),
+      # equal to the projection pool's PA-weighted mean, so that SGP signs
+      # reflect each player's rate relative to the pool
+      MYSTAT = rep(weighted.mean(c(0.360, 0.310), c(620, 560)), 4L),
       IP = rep(1400L, 4L),
       AB = rep(5500L, 4L),
       PA = rep(6200L, 4L),

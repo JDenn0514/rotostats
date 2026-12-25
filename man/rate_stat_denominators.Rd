@@ -16,10 +16,12 @@ their denominator column (e.g., \code{ERA -> "IP"}, \code{AVG -> "AB"}). Supply
 \code{rate_denominators} to \code{\link[=replacement_level]{replacement_level()}} to add or override entries.
 }
 \details{
-The built-in lookup covers all standard rotisserie rate stats. For any
-rate stat not in this lookup, \code{\link[=replacement_level]{replacement_level()}} aborts with
-\code{rotostats_error_unknown_rate_stat} and suggests supplying the denominator
-via \code{rate_denominators = c(MyStat = "PA")}.
+The built-in lookup covers all standard rotisserie rate stats and is shared
+by \code{\link[=replacement_level]{replacement_level()}}, \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}}, and \code{\link[=pvm]{pvm()}}. A scored category
+that is not in the lookup is treated as a counting stat (simple mean);
+supply \code{rate_denominators = c(MyStat = "PA")} to \code{\link[=replacement_level]{replacement_level()}} to
+have its replacement line volume-weighted. \code{SVHD} and \code{QS} are listed for
+reference but are season totals and are never volume-weighted.
 }
 \examples{
 rate_stat_denominators()

@@ -376,8 +376,9 @@ test_that("TS-8: ERA SGP equals exact hand-computed formula", {
   pool_ip  <- c(200, 190, 180, 170)
   pool_era <- c(3.00, 3.50, 4.00, 4.50)
 
-  pool_er_total <- sum(pool_era * pool_ip / 9)
-  pool_ip_total <- sum(pool_ip)  # = 740
+  # The league pool is scaled to one average team (2 teams)
+  pool_er_total <- sum(pool_era * pool_ip / 9) / 2
+  pool_ip_total <- sum(pool_ip) / 2  # = 370
 
   team_era <- c(3.80, 4.20)
   team_ip  <- c(1400, 1350)
@@ -443,8 +444,9 @@ test_that("TS-9: AVG SGP equals exact hand-computed formula (sign flip verified)
   # Player Y: AB = 500, strictly below pool minimum (540) → not in pool
   pool_ab  <- c(600, 580, 560, 540)
   pool_avg <- c(0.280, 0.265, 0.255, 0.250)
-  pool_h   <- sum(pool_avg * pool_ab)
-  pool_ab_t <- sum(pool_ab)
+  # The league pool is scaled to one average team (2 teams)
+  pool_h   <- sum(pool_avg * pool_ab) / 2
+  pool_ab_t <- sum(pool_ab) / 2
 
   team_avg <- c(0.258, 0.265)
   team_ab  <- c(5400, 5500)

@@ -36,15 +36,17 @@
 #' entries with `pool_type = "pitcher"`) or top-`pool_size_b` batters (for
 #' entries with `pool_type = "batter"`) by the registry's `denominator_col`.
 #' Pool sizes come from `pool_sizes(league_config)` and therefore reflect
-#' the league's roster structure.
+#' the league's roster structure. The pool is then scaled to one average
+#' team, because SGP denominators measure gaps between teams.
 #'
 #' For each scored rate stat c with registry entry f the per-player formula
 #' is:
 #'
 #' \preformatted{
 #'   player_num = f$numerator_fn(projections[[c]], projections[[f$denominator_col]])
-#'   pool_num   = sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
-#'   pool_denom = sum( pool[[f$denominator_col]] )
+#'   team_share = slots_per_team / players_in_pool
+#'   pool_num   = team_share * sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
+#'   pool_denom = team_share * sum( pool[[f$denominator_col]] )
 #'   blended    = (pool_num + player_num) * f$scale / (pool_denom + player_denom)
 #'   SGP[i, c]  = ( baseline_c - blended ) / denominators[c]    if f$direction == "inverse"
 #'             or ( blended - baseline_c ) / denominators[c]    if f$direction == "standard"
@@ -57,14 +59,10 @@
 #' help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 #' `"inverse"`; AVG and K/9 are `"standard"`).
 #'
-#' ## Column names for slash-containing categories
+#' ## Column names
 #'
-#' Rate stats whose category name contains a forward slash (`K/9`, `BB/9`,
-#' `HR/9`) would produce invalid R column names under the standard
-#' `sgp_<CAT>` convention. `sgp()` substitutes `/` with `_per_` and
-#' lowercases the result, yielding `sgp_k_per_9`, `sgp_bb_per_9`, and
-#' `sgp_hr_per_9`. Non-slash categories preserve the uppercase convention
-#' (`sgp_HR`, `sgp_ERA`).
+#' Value columns are `sgp_<CAT>` with the category exactly as scored, so
+#' names containing `/` or `%` need backticks: `` x$`sgp_K/9` ``.
 #'
 #' ## `total_sgp`
 #'
@@ -155,41 +153,11 @@
 #'   registry entry aborts with `rotostats_error_unknown_rate_stat_formula`;
 #'   a malformed override aborts with `rotostats_error_invalid_rate_stat_formula`.
 #'
-#' @return A plain `data.frame` (no attributes) with:
-#'   \describe{
-#'     \item{`sgp_<CAT>`}{One numeric column per scored category, named
-#'       `sgp_<CAT>` where `<CAT>` is the uppercase category name
-#'       (e.g., `sgp_HR`, `sgp_ERA`, `sgp_AVG`).  Column order matches
-#'       `names(denominators)`.  Players missing a scored category column, or
-#'       with 0 / NA projected playing time for a rate stat, receive `NA` in
-#'       that column.}
-#'     \item{`total_sgp`}{`rowSums()` across all `sgp_<CAT>` columns
-#'       (`na.rm = FALSE`).  `NA` when any per-category SGP is `NA`.}
-#'   }
-#'   Row order matches `projections`.
-#'
-#' @section Warnings:
-#'
-#' \code{sgp()} may emit one or both of the following warnings via
-#' \code{\link[cli]{cli_warn}}:
-#'
-#' \subsection{rotostats_warning_missing_category_column}{
-#'   A scored category column is entirely absent from \code{projections} —
-#'   the affected \code{sgp_<CAT>} column is filled with \code{NA} for all
-#'   players. Emitted once per missing category (Step 8).
-#' }
-#'
-#' \subsection{rotostats_warning_zero_playing_time}{
-#'   A player has 0 or \code{NA} projected IP (when ERA or WHIP is scored) or
-#'   projected AB (when AVG is scored) — that player's rate-stat SGP is set to
-#'   \code{NA}. Emitted at Steps 14a, 14c, and 14d respectively. The message
-#'   names the affected player(s).
-#' }
-#'
-#' To suppress only one class, use
-#' \code{withCallingHandlers(rotostats_warning_missing_category_column = ...)}
-#' or \code{withCallingHandlers(rotostats_warning_zero_playing_time = ...)}
-#' independently.
+#' @return A tibble in the shared layout described in [valuation_output]:
+#'   `sgp_<CAT>` per scored category in the order of `names(denominators)`, then
+#'   `total_sgp`. A category is `NA` for the other side, when its column is
+#'   missing, or when a rate stat has no projected playing time; `total_sgp`
+#'   skips `NA`s.
 #'
 #' @seealso
 #' \code{sgp_denominators()} for calibrating the denominators consumed by
@@ -468,7 +436,7 @@ sgp <- function(
     if (!is.null(f_check) && !is.null(f_check$components)) next
     src_col_for_check <- .resolve_source_col(effective_registry, cat)
     if (!src_col_for_check %in% names(projections)) {
-      col_name <- .sgp_col_name(cat)
+      col_name <- paste0("sgp_", cat)
       cli::cli_warn(
         paste0(
           "Scored category {.val {cat}} requires column {.val {src_col_for_check}} ",
@@ -607,10 +575,9 @@ sgp <- function(
       } else {
         pool_size_b
       }
-      sort_rows <- order(projections[[key]], decreasing = TRUE)
-      pool_df <- projections[head(sort_rows, pool_size), , drop = FALSE]
-      denom_total <- sum(pool_df[[key]], na.rm = TRUE)
-      pool_meta[[key]] <- list(players = pool_df, denom_total = denom_total)
+      pool_meta[[key]] <- .team_pool(
+        projections, key, pool_size, league_config$n_teams
+      )
     }
 
     players_df <- pool_meta[[key]]$players
@@ -622,7 +589,7 @@ sgp <- function(
       pool_num[[cat]] <- sum(
         f$numerator_fn(players_df[[src_col]], players_df[[key]]),
         na.rm = TRUE
-      )
+      ) * pool_meta[[key]]$team_share
     } else {
       pool_num[[cat]] <- 0
     }
@@ -642,15 +609,16 @@ sgp <- function(
       if (!(child_name %in% names(projections)) ||
           !(denom_col %in% names(projections))) next
       if (is.null(pool_meta[[denom_col]])) {
-        sort_rows   <- order(projections[[denom_col]], decreasing = TRUE)
-        pool_df     <- projections[head(sort_rows, pool_size), , drop = FALSE]
-        denom_total <- sum(pool_df[[denom_col]], na.rm = TRUE)
-        pool_meta[[denom_col]] <- list(players = pool_df, denom_total = denom_total)
+        pool_meta[[denom_col]] <- .team_pool(
+          projections, denom_col, pool_size, league_config$n_teams
+        )
       }
       if (is.null(baselines[[child_name]])) {
-        player_rate  <- projections[[child_name]]
-        player_denom <- projections[[denom_col]]
-        num_total    <- sum(child$numerator_fn(player_rate, player_denom), na.rm = TRUE)
+        pool_df      <- pool_meta[[denom_col]]$players
+        num_total    <- sum(
+          child$numerator_fn(pool_df[[child_name]], pool_df[[denom_col]]),
+          na.rm = TRUE
+        ) * pool_meta[[denom_col]]$team_share
         denom_total  <- pool_meta[[denom_col]]$denom_total
         baselines[[child_name]] <- num_total * child$scale / denom_total
       }
@@ -690,7 +658,7 @@ sgp <- function(
   }
 
   # Pre-allocate named list of SGP vectors keyed by sanitized column name.
-  sgp_col_names <- .sgp_col_name(scored_cats)
+  sgp_col_names <- paste0("sgp_", scored_cats)
   sgp_cols <- stats::setNames(
     vector("list", length(scored_cats)),
     sgp_col_names
@@ -698,7 +666,7 @@ sgp <- function(
 
   # ---- Counting stats (Step 13) -------------------------------------------
   for (cat in count_cats) {
-    col_sgp <- .sgp_col_name(cat)
+    col_sgp <- paste0("sgp_", cat)
     if (cat %in% missing_cats) {
       sgp_cols[[col_sgp]] <- rep(NA_real_, n_players)
     } else {
@@ -720,7 +688,7 @@ sgp <- function(
   warned_denom_cols <- character(0L)
 
   for (cat in rate_cats) {
-    col_sgp <- .sgp_col_name(cat)
+    col_sgp <- paste0("sgp_", cat)
 
     if (cat %in% missing_cats) {
       sgp_cols[[col_sgp]] <- rep(NA_real_, n_players)
@@ -748,11 +716,17 @@ sgp <- function(
     player_denom <- projections[[denom_col]]
     zero_denom <- player_denom == 0 | is.na(player_denom)
 
-    if (any(zero_denom) && !denom_col %in% warned_denom_cols) {
+    # Only players on the category's own side: batters have no IP by design.
+    cat_side <- .cat_side(cat)
+    off_side <- !is.na(cat_side) & !is.na(row_side) &
+      row_side != "two_way" & row_side != cat_side
+    warn_rows <- zero_denom & !off_side
+
+    if (any(warn_rows) && !denom_col %in% warned_denom_cols) {
       zero_names <- if ("NAME" %in% names(projections)) {
-        projections$NAME[zero_denom]
+        projections$NAME[warn_rows]
       } else {
-        which(zero_denom)
+        which(warn_rows)
       }
       cli::cli_warn(
         paste0(
@@ -798,20 +772,44 @@ sgp <- function(
   # -------------------------------------------------------------------------
   # Step 15 — Assemble result data frame
   # -------------------------------------------------------------------------
-  result <- as.data.frame(
-    sgp_cols,
-    row.names = seq_len(n_players),
-    check.names = FALSE
-  )
+  total <- rowSums(do.call(cbind, sgp_cols), na.rm = TRUE)
 
-  # total_sgp: rowSums with na.rm = TRUE so cross-side NAs (and absent-stat
-  # NAs) do not poison the total. Matches zaa()/zar()/par()/pvm() design.
-  result$total_sgp <- rowSums(
-    result[, sgp_col_names, drop = FALSE],
-    na.rm = TRUE
+  # total_sgp uses na.rm = TRUE so cross-side NAs (and absent-stat NAs) do not
+  # poison the total. Matches zaa()/zar()/par()/pvm() design.
+  .valuation_output(
+    source = projections,
+    values = c(sgp_cols, list(total_sgp = total)),
+    config = league_config,
+    units = "sgp",
+    anchor = "none",
+    player_type = if (!all(is.na(row_side))) row_side
   )
+}
 
-  result
+# ---------------------------------------------------------------------------
+# .team_pool() — average team's playing-time pool
+# ---------------------------------------------------------------------------
+
+# Select the league-wide pool (top `pool_size` players by `volume_col`) and
+# scale it to one average team. SGP denominators are gaps between teams, so a
+# player's marginal effect must be measured on a single team's rate.
+#
+# team_share is slots-per-team / players-in-pool: 1 / n_teams when the pool is
+# full, and still a full team's volume when fewer players are projected.
+#
+# Returns: list(players, team_share, denom_total); denom_total is per team.
+#' @noRd
+.team_pool <- function(projections, volume_col, pool_size, n_teams) {
+  top <- head(order(projections[[volume_col]], decreasing = TRUE), pool_size)
+  players <- projections[top, , drop = FALSE]
+  volume <- players[[volume_col]]
+  n_players <- sum(!is.na(volume) & volume > 0)
+  team_share <- if (n_players > 0L) (pool_size / n_teams) / n_players else 0
+  list(
+    players = players,
+    team_share = team_share,
+    denom_total = sum(volume, na.rm = TRUE) * team_share
+  )
 }
 
 # ---------------------------------------------------------------------------
@@ -855,10 +853,12 @@ sgp <- function(
     player_num   <- child$numerator_fn(player_rate, player_denom)
 
     denom_total <- pool_meta[[denom_col]]$denom_total
+    # Numerator and denominator must come from the same pool of players.
+    pool_df     <- pool_meta[[denom_col]]$players
     num_total   <- sum(child$numerator_fn(
-      projections[[child_name]],
-      projections[[denom_col]]
-    ), na.rm = TRUE)
+      pool_df[[child_name]],
+      pool_df[[denom_col]]
+    ), na.rm = TRUE) * pool_meta[[denom_col]]$team_share
 
     blended  <- (num_total + player_num) * child$scale /
                   (denom_total + player_denom)

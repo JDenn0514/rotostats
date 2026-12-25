@@ -27,8 +27,76 @@ RATE_STAT_DENOMINATORS <- c(
   xFIP = "IP",
   SIERA = "IP",
   FIP = "IP",
+  xERA = "IP",
+  "SO/9" = "IP",
+  "SO/BB" = "BB",
+  "K%_BATTER" = "PA",
+  "K%_PITCHER" = "TBF",
+  "BB%_BATTER" = "PA",
+  "BB%_PITCHER" = "TBF",
+  "SO%_BATTER" = "PA",
+  "SO%_PITCHER" = "TBF",
   BABIP = "AB"
 )
+
+# Entries in RATE_STAT_DENOMINATORS that are season totals, not rates. They are
+# never volume-weighted.
+#' @noRd
+NON_RATE_DENOMINATOR_ENTRIES <- c("SVHD", "QS")
+
+# ---------------------------------------------------------------------------
+# Internal helpers shared by replacement_level(), zaa(), zar(), pvm(), par()
+# ---------------------------------------------------------------------------
+
+# Volume (playing-time) column for each scored rate stat.
+#
+# Args:
+#   cats        character vector of uppercase category names from one side
+#   side        "batter" or "pitcher"; only matters for the bare K% / BB% names,
+#               whose denominator is PA for batters and TBF for pitchers
+#   overrides   optional named character vector (uppercase names), e.g. the
+#               user's `rate_denominators`
+#
+# Returns: named character vector, one element per rate stat in `cats`.
+# Counting stats are absent from the result.
+#' @noRd
+.rate_volume_cols <- function(cats, side, overrides = NULL) {
+  lookup <- RATE_STAT_DENOMINATORS
+  names(lookup) <- toupper(names(lookup))
+  lookup <- lookup[!names(lookup) %in% NON_RATE_DENOMINATOR_ENTRIES]
+  if (identical(side, "pitcher")) {
+    lookup[c("K%", "BB%")] <- "TBF"
+  }
+  lookup[names(overrides)] <- toupper(overrides)
+  lookup[intersect(cats, names(lookup))]
+}
+
+# Add a category-named column (e.g. K%_BATTER) copied from the projection
+# column that holds it (e.g. K%) when only the latter is present.
+#' @noRd
+.add_rate_source_cols <- function(df, cats) {
+  for (cat in toupper(cats)) {
+    src <- .resolve_source_col(RATE_STAT_FORMULAS, cat)
+    df_cols <- toupper(names(df))
+    if (src != cat && !cat %in% df_cols && src %in% df_cols) {
+      df[[cat]] <- df[[which(df_cols == src)[1L]]]
+    }
+  }
+  df
+}
+
+# Component rates of scored multi-component stats (OBP and SLG for OPS) with
+# their volume columns, as a named character vector. sgp() needs these on
+# replacement rows even when the components are not scored themselves.
+#' @noRd
+.rate_component_cols <- function(cats) {
+  out <- character(0L)
+  for (cat in cats) {
+    comps <- RATE_STAT_FORMULAS[[cat]]$components
+    for (nm in names(comps)) out[nm] <- comps[[nm]]$denominator_col
+  }
+  out
+}
 
 # ---------------------------------------------------------------------------
 # Exported list: default_replacement_params
@@ -81,10 +149,12 @@ default_replacement_params <- list(
 #' `rate_denominators` to [replacement_level()] to add or override entries.
 #'
 #' @details
-#' The built-in lookup covers all standard rotisserie rate stats. For any
-#' rate stat not in this lookup, [replacement_level()] aborts with
-#' `rotostats_error_unknown_rate_stat` and suggests supplying the denominator
-#' via `rate_denominators = c(MyStat = "PA")`.
+#' The built-in lookup covers all standard rotisserie rate stats and is shared
+#' by [replacement_level()], [zaa()], [zar()], and [pvm()]. A scored category
+#' that is not in the lookup is treated as a counting stat (simple mean);
+#' supply `rate_denominators = c(MyStat = "PA")` to [replacement_level()] to
+#' have its replacement line volume-weighted. `SVHD` and `QS` are listed for
+#' reference but are season totals and are never volume-weighted.
 #'
 #' @return A named character vector. Names are rate-stat category names;
 #'   values are the denominator column name in the `projections` data frame.

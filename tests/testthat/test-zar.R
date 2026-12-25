@@ -409,7 +409,7 @@ test_that("TS-ZAR-11: zar() result carries units='zscore' and anchor='replacemen
 # ===========================================================================
 # TS-ZAR-12 — include_raw = FALSE (default) contains no zaa_* columns
 # ===========================================================================
-test_that("TS-ZAR-12: default call produces only zar_*, total_zar, player_id, player_type columns", {
+test_that("TS-ZAR-12: default call produces only identity, zar_* and total_zar columns", {
   fixture <- .fixture
   result  <- zar(fixture$replacement)
 
@@ -418,8 +418,8 @@ test_that("TS-ZAR-12: default call produces only zar_*, total_zar, player_id, pl
     label = "no zaa_* or total_zaa columns in default output"
   )
   expect_true(
-    all(grepl("^zar_|^total_zar$|^player_id$|^player_type$", names(result))),
-    label = "all column names are zar_*, total_zar, player_id, or player_type"
+    all(grepl("^zar_|^total_zar$|^player_(id|name|type)$|^position$|^rostered$", names(result))),
+    label = "all column names are identity, zar_*, or total_zar"
   )
 })
 

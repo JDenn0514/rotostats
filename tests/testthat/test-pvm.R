@@ -640,3 +640,44 @@ test_that("pvm() splits cat_pct correctly using config$batting/pitcher_categorie
   expect_true(all(is.na(pitcher_rows$pvm_HR)))
   expect_true(all(is.na(batter_rows$pvm_ERA)))
 })
+
+test_that("stats of the other side do not enter the pools", {
+  clean <- rate_projections()
+  bat <- clean$player_type == "batter"
+  clean$SO <- clean$K
+  clean[bat, "ERA"] <- NA
+  clean[!bat, c("HR", "AVG", "AB")] <- NA
+  # as get_projections() returns them: HR allowed, batter strikeouts, and so on
+  mixed <- clean
+  mixed[!bat, "HR"] <- 25
+  mixed[!bat, "AVG"] <- 0.300
+  mixed[!bat, "AB"] <- 700
+  mixed[bat, "SO"] <- 250
+  mixed[bat, "ERA"] <- 1
+  mixed[bat, "IP"] <- 150
+  cfg <- rate_config(c("HR", "AVG"), c("SO", "ERA"))
+  repl <- list(
+    clean = replacement_level(clean, cfg),
+    mixed = replacement_level(mixed, cfg)
+  )
+  expect_equal(repl$mixed$replacement_stats, repl$clean$replacement_stats)
+
+  for (rate_pool in c("ip_weighted", "pool_average", "fixed_baseline")) {
+    for (sub in c("clip", "negative")) {
+      value <- function(x) {
+        pvm(
+          x, include_raw = TRUE, rate_pool = rate_pool, sub_replacement = sub,
+          baseline = c(AVG = 0.255, ERA = 4)
+        )
+      }
+      expect_no_warning(
+        res <- value(repl$mixed), class = "rotostats_warning_pvm_sum"
+      )
+      expect_equal(res, value(repl$clean), info = paste(rate_pool, sub))
+      expect_true(all(is.na(res$contrib_HR[!bat])))
+      expect_true(all(is.na(res$contrib_SO[bat])))
+      expect_equal(sum(pmax(res$pvm_HR[bat], 0)), 1)
+      expect_equal(sum(pmax(res$pvm_SO[!bat], 0)), 1)
+    }
+  }
+})

@@ -99,37 +99,14 @@
 #'   with \code{rotostats_error_missing_config_field} when this is \code{NULL}
 #'   and \code{rate_conversion = "blended_pool"}.
 #'
-#' @return A plain \code{data.frame} with one row per player (row order matches
-#'   \code{attr(replacement, "projections")}):
-#'   \describe{
-#'     \item{\code{par_[CAT]}}{One numeric column per scored category named
-#'       \code{par_<CAT>} (uppercase, matching \code{sgp()} convention).  Value
-#'       is the player's SGP minus the replacement-level SGP for their
-#'       assigned position.  \code{NA} when any input SGP is \code{NA} or the
-#'       player has no position assignment.}
-#'     \item{\code{total_par}}{\code{rowSums()} across all \code{par_[CAT]}
-#'       columns with \code{na.rm = TRUE}.  Mixed batter/pitcher pools carry
-#'       \code{NA} for opposite-side categories (a batter has \code{NA} for
-#'       K/SV; a pitcher has \code{NA} for HR/R/SB), so \code{na.rm = TRUE}
-#'       is required for the sum to reflect each player's contribution.}
-#'     \item{\code{sgp_[CAT]}}{(only when \code{include_raw = TRUE}) Raw SGP
-#'       per category from the first internal \code{sgp()} call, before
-#'       replacement subtraction.}
-#'     \item{\code{total_sgp}}{(only when \code{include_raw = TRUE})
-#'       \code{rowSums()} across \code{sgp_[CAT]} columns,
-#'       \code{na.rm = FALSE}.}
-#'   }
+#' @return A tibble in the shared layout described in [valuation_output]:
+#'   `par_<CAT>` per scored category, the player's SGP minus the
+#'   replacement-level SGP at their position, then `total_par`. With
+#'   `include_raw = TRUE` the [sgp()] values precede them. Categories of the
+#'   other side are `NA`, and `total_par` skips `NA`s.
 #'
-#'   The returned data frame carries three attributes:
-#'   \describe{
-#'     \item{\code{replacement_sgp}}{Named list.  Keys are position names
-#'       (e.g., \code{"SP"}, \code{"RP"}, \code{"C"}, \code{"1B"}).  Values
-#'       are named numeric vectors whose names are scored category names and
-#'       whose values are the replacement-level SGP for that position and
-#'       category.}
-#'     \item{\code{units}}{\code{"sgp"}}
-#'     \item{\code{anchor}}{\code{"replacement"}}
-#'   }
+#'   The attribute `replacement_sgp` is a list keyed by position; each element
+#'   is a named vector of replacement-level SGP by category.
 #'
 #' @section Warnings:
 #'
@@ -258,7 +235,18 @@ par <- function(
   projections_marked <- projections
   projections_marked$.is_replacement <- FALSE
 
+  # sgp() reads side-suffixed stats (K%_PITCHER) from their source column (K%).
+  # Each replacement row belongs to one side, so at most one value is non-NA.
   repl_marked <- repl_stats
+  for (cat in intersect(names(repl_stats), names(RATE_STAT_FORMULAS))) {
+    src <- .resolve_source_col(RATE_STAT_FORMULAS, cat)
+    if (src != cat) {
+      repl_marked[[src]] <- dplyr::coalesce(
+        if (src %in% names(repl_marked)) repl_marked[[src]] else NA_real_,
+        repl_marked[[cat]]
+      )
+    }
+  }
   repl_marked$.is_replacement <- TRUE
 
   # 5b-5c. Align columns: drop extra repl columns, fill missing ones with NA
@@ -325,7 +313,9 @@ par <- function(
   # ---------------------------------------------------------------------------
   # Step 8 — Map each player to their replacement position row
   # ---------------------------------------------------------------------------
-  player_positions <- position_assignments[projections$PLAYER_ID]
+  player_positions <- .assigned_positions(
+    position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+  )
 
   # ---------------------------------------------------------------------------
   # Step 9 — Subtract replacement SGP per player (vectorized, no row loop)
@@ -381,7 +371,11 @@ par <- function(
   # ---------------------------------------------------------------------------
   # Step 10 — Compute total_par
   # ---------------------------------------------------------------------------
-  par_df <- as.data.frame(par_cols, row.names = seq_len(nrow(projections)))
+  par_df <- as.data.frame(
+    par_cols,
+    row.names = seq_len(nrow(projections)),
+    check.names = FALSE # keep names such as par_K%_BATTER intact
+  )
   par_col_names <- paste0("par_", scored_cats)
   par_df$total_par <- rowSums(
     par_df[, par_col_names, drop = FALSE],
@@ -448,26 +442,23 @@ par <- function(
   # ---------------------------------------------------------------------------
   # Step 12 — Assemble output data frame
   # ---------------------------------------------------------------------------
-  result <- par_df
-
-  if (include_raw) {
-    sgp_part <- sgp_out[,
-      c(paste0("sgp_", scored_cats), "total_sgp"),
-      drop = FALSE
-    ]
-    result <- cbind(sgp_part, result)
-  }
-
-  # Per-row side classification ("batter" / "pitcher"), aligned positionally
-  # with the par_<cat> rows. Carried through so downstream consumers can
-  # subset by side without re-deriving from POS_ELIGIBILITY. Mirrors the
-  # convention used by zaa() / zar().
-  result <- cbind(
-    data.frame(
-      player_type = ifelse(is_pitcher_row, "pitcher", "batter"),
-      stringsAsFactors = FALSE
-    ),
-    result
+  # Players without an assigned position are not valued
+  assigned <- !is.na(player_positions)
+  values <- c(
+    if (include_raw) {
+      as.list(sgp_out[c(paste0("sgp_", scored_cats), "total_sgp")])
+    },
+    as.list(par_df)
+  )
+  result <- .valuation_output(
+    source = projections[assigned, , drop = FALSE],
+    values = lapply(values, function(x) x[assigned]),
+    config = config,
+    units = "sgp",
+    anchor = "replacement",
+    player_type = ifelse(is_pitcher_row, "pitcher", "batter")[assigned],
+    position = player_positions[assigned],
+    rostered = .rostered_flag(replacement)[assigned]
   )
 
   # ---------------------------------------------------------------------------
@@ -482,8 +473,6 @@ par <- function(
   )
 
   attr(result, "replacement_sgp") <- repl_sgp_list
-  attr(result, "units") <- "sgp"
-  attr(result, "anchor") <- "replacement"
 
   result
 }

@@ -5,7 +5,6 @@
 #
 # Internal helpers (not exported):
 #   .pop_sd()          — population SD (denominator n)
-#   .zaa_col_name()    — column name sanitizer (zaa_HR, zaa_bb_per_9, etc.)
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -14,14 +13,6 @@
 #' @noRd
 .pop_sd <- function(x) {
   sqrt(mean((x - mean(x))^2))
-}
-
-#' @noRd
-.zaa_col_name <- function(cats) {
-  has_slash <- grepl("/", cats, fixed = TRUE)
-  out <- cats
-  out[has_slash] <- tolower(gsub("/", "_per_", out[has_slash], fixed = TRUE))
-  paste0("zaa_", out)
 }
 
 # ---------------------------------------------------------------------------
@@ -72,20 +63,12 @@
 #'   Ignored when `category_weight` is supplied.
 #' @param ... Reserved for future use.
 #'
-#' @return A data frame with one row per player in the selected pool, columns
-#'   `zaa_<CAT>` for each scored category in `config$categories` order, and
-#'   `total_zaa`. Pitcher rows carry `NA` (not 0) in `zaa_<batting_cat>`
-#'   columns; batter rows carry `NA` in `zaa_<pitcher_cat>` columns; this
-#'   matches the per-side z-score scoping (each side is normalized only
-#'   against same-side projection pools). `total_zaa` is `rowSums(...,
-#'   na.rm = TRUE)` so cross-side `NA`s contribute 0 rather than
-#'   propagating. If `player_id` is present in the working stats it is
-#'   prepended as the first column, followed by a `player_type` column
-#'   (`"batter"` / `"pitcher"`) used by downstream consumers and tests to
-#'   subset rows by side. Three attributes are set:
+#' @return A tibble in the shared layout described in [valuation_output]:
+#'   `zaa_<CAT>` per scored category, then `total_zaa`. Each side is normalized
+#'   only against its own pool, so categories of the other side are `NA`, and
+#'   `total_zaa` skips `NA`s. Two further attributes are set:
 #'   \describe{
-#'     \item{`attr(result, "units")`}{`"zscore"`}
-#'     \item{`attr(result, "anchor")`}{`"average"`}
+#'     \item{`attr(result, "pool_labels")`}{Per-row pool used for the z-scores.}
 #'     \item{`attr(result, "distribution")`}{List keyed by side
 #'       (`batter`, `pitcher`); each side maps either category -> entry
 #'       (flat schema, used for combined pools) or pool-label ->
@@ -295,6 +278,7 @@ zaa <- function(
   batting_categories <- working_config$batting_categories
   pitcher_categories <- working_config$pitcher_categories
   categories <- working_config$categories
+  working_stats <- .add_rate_source_cols(working_stats, categories)
   stats_cols <- toupper(names(working_stats))
   cat_upper <- toupper(categories)
   missing_cats <- categories[!cat_upper %in% stats_cols]
@@ -310,26 +294,20 @@ zaa <- function(
     )
   }
 
-  # Rate-stat denominator columns: IP for INVERSE_CATEGORIES, AB for AVG
-  has_inv <- any(cat_upper %in% INVERSE_CATEGORIES)
-  has_avg <- "AVG" %in% cat_upper
-
-  if (has_inv && !"IP" %in% toupper(names(working_stats))) {
+  # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
+  rate_vols <- list(
+    batter  = .rate_volume_cols(toupper(batting_categories), "batter"),
+    pitcher = .rate_volume_cols(toupper(pitcher_categories), "pitcher")
+  )
+  missing_vols <- setdiff(
+    unlist(rate_vols, use.names = FALSE),
+    toupper(names(working_stats))
+  )
+  if (length(missing_vols) > 0L) {
     cli::cli_abort(
       c(
-        "Column {.code IP} is required for rate-stat scoring but is absent from {.arg stats}.",
-        "i" = "Add full-season projected IP to {.arg stats}."
-      ),
-      class = "rotostats_error_missing_column",
-      call = rlang::caller_env()
-    )
-  }
-
-  if (has_avg && !"AB" %in% toupper(names(working_stats))) {
-    cli::cli_abort(
-      c(
-        "Column {.code AB} is required for AVG scoring but is absent from {.arg stats}.",
-        "i" = "Add full-season projected AB to {.arg stats}."
+        "Column{?s} {.code {missing_vols}} {?is/are} required for rate-stat scoring but absent from {.arg stats}.",
+        "i" = "Add full-season projected {missing_vols} to {.arg stats}."
       ),
       class = "rotostats_error_missing_column",
       call = rlang::caller_env()
@@ -389,59 +367,15 @@ zaa <- function(
   # Determine position_assignments
   if (!is.null(replacement)) {
     position_assignments <- attr(replacement, "position_assignments")
-    # position_assignments: named character vector (player_id -> pool label)
-    # or data frame with player_id and pool_label columns.
-    #
-    # Note: two-way players (e.g. Shohei Ohtani) appear twice — once as a
-    # batter row and once as a pitcher row — with the same player_id but
-    # distinct pool labels. Named-vector lookup (pa_pools[player_id]) only
-    # returns the first match per name and would collapse both rows to the
-    # same pool. To preserve duplicates we instead keep positional alignment
-    # between position_assignments and the stored projections (both share
-    # the same row order) and index by position, not by name.
-    if (is.data.frame(position_assignments)) {
-      pa_ids <- as.character(position_assignments$player_id)
-      pa_pool_values <- as.character(position_assignments$pool_label)
-    } else {
-      pa_ids <- names(position_assignments)
-      pa_pool_values <- as.character(position_assignments)
-    }
-
-    # Restrict to rostered players
-    if ("PLAYER_ID" %in% toupper(names(working_stats))) {
-      pid_col <- upper_col_map["PLAYER_ID"]
-      keep <- working_stats[[pid_col]] %in% pa_ids
-      # Positional alignment path: working_stats rows are in the same order
-      # as the original projections (and therefore as position_assignments).
-      # Using which(keep) lets two-way players retain their side-specific
-      # pool labels.
-      if (length(pa_pool_values) == nrow(working_stats)) {
-        keep_idx <- which(keep)
-        working_stats <- working_stats[keep_idx, , drop = FALSE]
-        upper_col_map <- stats::setNames(
-          names(working_stats),
-          toupper(names(working_stats))
-        )
-        row_pools <- pa_pool_values[keep_idx]
-      } else {
-        # Shape mismatch (e.g. caller-supplied position_assignments that
-        # doesn't match projections row-for-row): fall back to name-based
-        # lookup. Duplicates will collapse in this path, but it preserves
-        # behaviour for custom workflows.
-        working_stats <- working_stats[keep, , drop = FALSE]
-        upper_col_map <- stats::setNames(
-          names(working_stats),
-          toupper(names(working_stats))
-        )
-        pa_named <- stats::setNames(pa_pool_values, pa_ids)
-        row_pools <- pa_named[as.character(working_stats[[pid_col]])]
-      }
-    } else {
-      # No player_id column — use row position matching (best-effort)
-      row_pools <- pa_pool_values[
-        seq_len(min(nrow(working_stats), length(pa_pool_values)))
-      ]
-    }
+    row_pools <- .assigned_positions(
+      position_assignments,
+      working_stats[[upper_col_map["PLAYER_ID"]]],
+      .is_pitcher_row(working_stats)
+    )
+    # Players without an assigned position are not valued
+    keep <- !is.na(row_pools)
+    working_stats <- working_stats[keep, , drop = FALSE]
+    row_pools <- row_pools[keep]
   } else {
     # No replacement: use pos_eligibility (first position only)
     pos_col <- if ("pos_eligibility" %in% tolower(names(working_stats))) {
@@ -454,7 +388,7 @@ zaa <- function(
 
     if (!is.null(pos_col)) {
       first_pos <- vapply(
-        strsplit(as.character(working_stats[[pos_col]]), "/", fixed = TRUE),
+        strsplit(as.character(working_stats[[pos_col]]), "[|/]"),
         function(x) trimws(x[1]),
         character(1)
       )
@@ -468,21 +402,19 @@ zaa <- function(
   n_players <- nrow(working_stats)
   if (n_players == 0L) {
     # Return empty data frame with correct structure
-    zaa_cols_empty <- .zaa_col_name(categories)
-    out_cols <- c(
-      if ("PLAYER_ID" %in% toupper(names(working_stats))) {
-        upper_col_map["PLAYER_ID"]
-      },
-      "player_type",
-      zaa_cols_empty,
-      "total_zaa"
+    empty <- matrix(numeric(0), 0L, length(categories))
+    result <- .valuation_output(
+      source = working_stats,
+      values = c(
+        .value_columns(empty, "zaa", categories),
+        list(total_zaa = numeric(0))
+      ),
+      config = working_config,
+      units = "zscore",
+      anchor = "average",
+      player_type = character(0),
+      position = character(0)
     )
-    result <- as.data.frame(
-      matrix(numeric(0), nrow = 0, ncol = length(out_cols)),
-      col.names = out_cols
-    )
-    attr(result, "units") <- "zscore"
-    attr(result, "anchor") <- "average"
     # Distribution attribute keeps the new side-keyed schema even when the
     # frame is empty so consumers can rely on a stable shape.
     attr(result, "distribution") <- list(batter = list(), pitcher = list())
@@ -579,7 +511,7 @@ zaa <- function(
   # Initialize z-score matrix (players x categories). Cells stay NA when
   # a row's side does not score that category (e.g. batter rows are NA for
   # zaa_K / zaa_SV / zaa_ERA; pitcher rows are NA for zaa_HR / zaa_R / zaa_SB).
-  zaa_col_names <- .zaa_col_name(categories)
+  zaa_col_names <- paste0("zaa_", categories)
   zaa_matrix <- matrix(
     NA_real_,
     nrow = n_players,
@@ -595,10 +527,6 @@ zaa <- function(
   # Position-aligned column-name lookup keyed by category-upper.
   # Same shape as zaa_col_names so we can index by category index.
   zaa_col_by_cat <- stats::setNames(zaa_col_names, categories)
-
-  # Per-category rate-stat flag for the union; the side loops select their
-  # own slice via match() into this vector.
-  is_rate_cat_all <- toupper(categories) %in% c(INVERSE_CATEGORIES, "AVG")
 
   # Get unique pool labels
   unique_pools <- unique(pool_labels)
@@ -628,11 +556,11 @@ zaa <- function(
       cat_upper_i <- toupper(cat)
       col_name <- upper_col_map[cat_upper_i]
       zaa_col <- zaa_col_by_cat[[cat]]
-      # Rate-stat flag for this category, taken from the union slice.
-      is_rate_cat_i <- is_rate_cat_all[match(cat, categories)]
+      # Volume column for rate stats; NA for counting stats.
+      denom_col_upper <- unname(rate_vols[[side_key]][cat_upper_i])
       cat_values <- pool_data[[col_name]]
 
-      if (isTRUE(is_rate_cat_i)) {
+      if (!is.na(denom_col_upper)) {
         # ------------------------------------------------------------------
         # Step 2a — Rate stat: raw z-score (unweighted)
         # ------------------------------------------------------------------
@@ -647,7 +575,7 @@ zaa <- function(
             # Lower is better: negate so positive z = positive standings
             z_raw <- -(cat_values - mean_c) / sd_c
           } else {
-            # AVG: higher is better, no negation
+            # Higher is better, no negation
             z_raw <- (cat_values - mean_c) / sd_c
           }
         }
@@ -655,7 +583,6 @@ zaa <- function(
         # ------------------------------------------------------------------
         # Step 2b — Volume-weight and re-standardize
         # ------------------------------------------------------------------
-        denom_col_upper <- if (cat_upper_i == "AVG") "AB" else "IP"
         denom_col <- upper_col_map[denom_col_upper]
         denom_values <- pool_data[[denom_col]]
 
@@ -874,47 +801,24 @@ zaa <- function(
   # Step 5 — Output construction
   # ---------------------------------------------------------------------------
 
-  # Column order: player_id (if present), player_type, zaa_<cat> in
-  # config$categories order, total_zaa.
-  result_list <- list()
-
-  if ("PLAYER_ID" %in% toupper(names(working_stats))) {
-    result_list[["player_id"]] <- working_stats[[upper_col_map["PLAYER_ID"]]]
-  }
-
-  # Per-row side classification used by downstream consumers and tests to
-  # filter pitcher rows from batter rows. Aligned positionally with the
-  # zaa_matrix rows. We reuse `is_pitcher` (computed during pool labeling)
-  # rather than re-deriving from row_pools, so two-way players keep
-  # whichever side this row's pool label assigned.
-  result_list[["player_type"]] <- ifelse(is_pitcher, "pitcher", "batter")
-
-  for (ci in seq_along(zaa_col_names)) {
-    result_list[[zaa_col_names[ci]]] <- unname(zaa_matrix[, zaa_col_names[ci]])
-  }
-  result_list[["total_zaa"]] <- unname(total_zaa)
-
-  result <- as.data.frame(
-    result_list,
-    row.names = seq_len(n_players),
-    check.names = FALSE
+  has_position <- !is.null(replacement) || !is.null(pos_col)
+  result <- .valuation_output(
+    source = working_stats,
+    values = c(
+      .value_columns(zaa_matrix, "zaa", categories),
+      list(total_zaa = total_zaa)
+    ),
+    config = working_config,
+    units = "zscore",
+    anchor = "average",
+    player_type = ifelse(is_pitcher, "pitcher", "batter"),
+    position = if (has_position) as.character(row_pools)
   )
-
-  # Attach output attributes
-  attr(result, "units") <- "zscore"
-  attr(result, "anchor") <- "average"
   attr(result, "distribution") <- distribution
   # pool_labels: per-row zaa pool label (e.g. "ALL_BATTERS", "ALL_PITCHERS",
   # or positional labels under positional/split pools) used for the
   # within-pool z-score computation.
   attr(result, "pool_labels") <- pool_labels
-  # position_labels: per-row raw position_assignments label (e.g. "SP", "RP",
-  # "C", "1B", "OF", "DH") aligned positionally with result rows. zar()
-  # consumes this to look up replacement-band z-scores by position without
-  # doing a by-name position_assignments lookup, which would collapse
-  # two-way players (e.g. Shohei Ohtani) whose player_id appears in more
-  # than one row with different side-specific positions.
-  attr(result, "position_labels") <- row_pools
 
   result
 }

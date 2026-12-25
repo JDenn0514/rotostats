@@ -113,8 +113,8 @@ validation.  Required when \code{seed_method = "historical_priors"}.}
 \code{"all"}, or \code{"custom"}.  Controls multi-eligible position assignment.}
 
 \item{position_assignments}{Named character vector (\code{player_id} → position)
-or \code{NULL}.  Supplied by \code{dollar_values()} on pass 2+; \code{NULL} on first
-call.}
+or \code{NULL} (default).  Starting positions; \code{multi_pos = "custom"} keeps them
+unchanged.}
 
 \item{replacement_params}{Named list.  Override specific entries of
 \code{default_replacement_params} (e.g., \code{list(band_width_K = 2L)}).
@@ -136,8 +136,10 @@ A named list with elements:
 \describe{
 \item{\code{replacement_stats}}{data.frame — one row per position (positions
 with \code{roster_slots > 0}, plus SP and RP).  Columns: \code{position},
-one column per scored category, \code{IP} for pitcher rows, \code{AB} for batter
-rows when AVG/OBP/SLG scored, \code{n_band_players}, \code{cliff_detected}.}
+one column per scored category, the volume columns behind the scored
+rate stats (\code{IP} for pitcher rows; \code{AB}, \code{PA}, \code{TBF}, \code{BB} as
+needed; see \code{\link[=rate_stat_denominators]{rate_stat_denominators()}}), \code{OBP} and \code{SLG} when \code{OPS}
+is scored, \code{n_band_players}, \code{cliff_detected}.}
 \item{\code{positional_adjustments}}{Named numeric vector of scarcity
 premiums by position, or \code{NULL} on pass 1 when
 \code{positional_adjustment_method = "sgp"}.}
@@ -152,8 +154,10 @@ vector of within-position SD / global SD per scored category.}
 \item{\code{params}}{Named list — convergence info, band/cliff settings,
 iteration count, stat_units.}
 }
-Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments},
-\code{converged}, \code{iterations}, \code{delta}.
+Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments}
+(one per projection row), \code{rostered} (logical, one per row: inside the
+league's roster spots, combo slots included), \code{converged}, \code{iterations},
+\code{delta}.
 }
 \description{
 Computes per-position replacement-level stat lines that serve as the

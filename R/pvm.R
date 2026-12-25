@@ -125,8 +125,10 @@
 #'   denominator is computed for rate stats (ERA, WHIP, AVG, OPS).
 #'   \itemize{
 #'     \item \code{"ip_weighted"}: rate-stat contributions are volume-weighted
-#'       by \eqn{PS[i,IP] / mean\_rostered\_IP} (ERA, WHIP) or
-#'       \eqn{PS[i,AB] / mean\_rostered\_AB} (AVG, OPS) before summing into
+#'       by the player's volume over the rostered mean, e.g.
+#'       \eqn{PS[i,IP] / mean\_rostered\_IP} (ERA, WHIP),
+#'       \eqn{PS[i,AB] / mean\_rostered\_AB} (AVG), or PA (OBP, OPS); see
+#'       [rate_stat_denominators()]. Applied before summing into
 #'       the pool. Stays in raw stat space — no SGP infrastructure required.
 #'     \item \code{"pool_average"}: Zola extras method. For each rate stat,
 #'       an extras value is computed relative to the mean stat of
@@ -162,35 +164,16 @@
 #'   \code{"WHIP"}, \code{"AVG"}); values are the fixed reference statistics
 #'   (e.g., \code{c(ERA = 4.20, WHIP = 1.30, AVG = 0.265)}). Names not in
 #'   scored categories abort with \code{rotostats_error_category_mismatch}.
-#' @return A plain \code{data.frame} with one row per rostered player. Row
-#'   order matches \code{attr(replacement, "projections")} restricted to
-#'   rostered players.
+#' @return A tibble in the shared layout described in [valuation_output]:
+#'   `pvm_<CAT>` per scored category, the player's share of the league pool,
+#'   then `total_pvm`, the weighted sum of those shares. With
+#'   `sub_replacement = "clip"` shares lie in \[0, 1\] and sum to 1 per
+#'   category; with `"negative"` the positive shares sum to 1. With
+#'   `include_raw = TRUE`, `contrib_<CAT>` columns (contribution above
+#'   replacement before volume weighting) precede them. Categories of the
+#'   other side are `NA`.
 #'
-#'   Columns (in order):
-#'   \describe{
-#'     \item{\code{contrib_[CAT]}}{(only when \code{include_raw = TRUE}) Raw
-#'       above-replacement contribution for each scored category, after
-#'       sign-flipping inverse categories and applying \code{sub_replacement}
-#'       mode but before volume-weighting or normalization. One column per
-#'       scored category, named \code{contrib_<CAT>} (uppercase). Batters have
-#'       \code{NA} for pitcher-only categories; pitchers have \code{NA} for
-#'       batter-only categories.}
-#'     \item{\code{pvm_[CAT]}}{Proportional pool share for each scored
-#'       category, named \code{pvm_<CAT>} (uppercase). Under
-#'       \code{sub_replacement = "clip"}: values in \eqn{[0, 1]}, summing to
-#'       1.0 per category. Under \code{"negative"}: positive values sum to
-#'       1.0; sub-replacement players have negative values. Batters have
-#'       \code{NA} for pitcher categories and vice-versa.}
-#'     \item{\code{total_pvm}}{CAT%-weighted sum of \code{pvm_[CAT]} columns.
-#'       Cross-role \code{NA} cells are treated as 0 in the weighted sum, so
-#'       \code{total_pvm} is always finite for every rostered player.}
-#'   }
-#'
-#'   The returned data frame carries two attributes:
-#'   \describe{
-#'     \item{\code{attr(result, "units")}}{\code{"budget_fraction"}}
-#'     \item{\code{attr(result, "anchor")}}{\code{"replacement"}}
-#'   }
+#'   The attribute `cat_pct` holds the category weights used for `total_pvm`.
 #'
 #' @section Warnings:
 #'
@@ -385,10 +368,12 @@ pvm <- function(
   pitcher_categories <- toupper(config$pitcher_categories)
   scored_cats        <- c(batting_categories, pitcher_categories)
 
-  # Identify rate stats from the RATE_STAT_FORMULAS registry
-  rate_stat_registry <- RATE_STAT_FORMULAS
-  rate_stat_names    <- toupper(names(rate_stat_registry))
-  scored_rate_cats   <- intersect(scored_cats, rate_stat_names)
+  # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
+  rate_vols <- c(
+    .rate_volume_cols(batting_categories, "batter"),
+    .rate_volume_cols(pitcher_categories, "pitcher")
+  )
+  scored_rate_cats <- names(rate_vols)
 
   # Validate baseline names against scored categories
   if (!is.null(baseline)) {
@@ -404,20 +389,6 @@ pvm <- function(
         class = "rotostats_error_category_mismatch",
         call  = rlang::caller_env()
       )
-    }
-  }
-
-  # Volume columns
-  ip_cats <- character(0L)
-  ab_cats <- character(0L)
-  for (cat in scored_rate_cats) {
-    entry <- rate_stat_registry[[cat]]
-    if (!is.null(entry)) {
-      if (identical(entry$denominator_col, "IP")) {
-        ip_cats <- c(ip_cats, cat)
-      } else if (identical(entry$denominator_col, "AB")) {
-        ab_cats <- c(ab_cats, cat)
-      }
     }
   }
 
@@ -547,22 +518,9 @@ pvm <- function(
   # ---------------------------------------------------------------------------
   position_assignments <- attr(replacement, "position_assignments")
 
-  # Normalize position_assignments to a named character vector
-  if (is.data.frame(position_assignments)) {
-    pa_vec <- stats::setNames(
-      as.character(position_assignments$pool_label),
-      as.character(position_assignments$player_id)
-    )
-  } else {
-    pa_vec <- stats::setNames(
-      as.character(position_assignments),
-      names(position_assignments)
-    )
-  }
-
-  # Rostered players: those with non-NA position assignment
-  player_ids       <- as.character(projections$PLAYER_ID)
-  player_positions <- pa_vec[player_ids]
+  player_positions <- .assigned_positions(
+    position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+  )
   rostered_mask    <- !is.na(player_positions)
   rostered_proj    <- projections[rostered_mask, , drop = FALSE]
   n_rostered       <- nrow(rostered_proj)
@@ -582,6 +540,18 @@ pvm <- function(
     }
   }
   is_batter_row <- !is_pitcher_row
+
+  # Blank a column for rows of the other side. Projections can carry such
+  # stats, e.g. home runs allowed for pitchers or strikeouts for batters; they
+  # must not count toward the category's pool.
+  own_side <- function(x, cat) {
+    if (!cat %in% pitcher_categories) {
+      x[is_pitcher_row] <- NA_real_
+    } else if (!cat %in% batting_categories) {
+      x[is_batter_row] <- NA_real_
+    }
+    x
+  }
 
   # ---------------------------------------------------------------------------
   # Compute position-weighted replacement stat line RS[c]
@@ -649,6 +619,7 @@ pvm <- function(
   for (cat in scored_cats) {
     player_stat <- rostered_proj[[cat]]
     if (is.null(player_stat)) player_stat <- rep(NA_real_, n_rostered)
+    player_stat <- own_side(player_stat, cat)
     if (cat %in% inverse_cats) {
       # ERA, WHIP: lower is better → RS[c] - PS[i,c]
       raw_contrib[, cat] <- RS[cat] - player_stat
@@ -668,27 +639,30 @@ pvm <- function(
   # ---------------------------------------------------------------------------
   # Step 5 — Compute volume vectors
   # ---------------------------------------------------------------------------
-  rostered_IP <- rostered_proj[["IP"]]
-  rostered_AB <- rostered_proj[["AB"]]
+  # Per-player volume, and volume relative to the mean over players with
+  # positive volume. Per spec §6 stability note: if the mean is undefined,
+  # use 1.
+  volume_of <- function(cat) {
+    vol <- rostered_proj[[rate_vols[[cat]]]]
+    if (is.null(vol)) rep(NA_real_, n_rostered) else own_side(vol, cat)
+  }
+  volume_weight <- function(vol) {
+    pos <- !is.na(vol) & vol > 0
+    w <- vol / (if (any(pos)) mean(vol[pos]) else 1.0)
+    w[is.na(w)] <- 0
+    w
+  }
 
-  if (is.null(rostered_IP)) rostered_IP <- rep(NA_real_, n_rostered)
-  if (is.null(rostered_AB)) rostered_AB <- rep(NA_real_, n_rostered)
-
-  # Compute mean volume over positive-IP / positive-AB players
-  ip_pos  <- rostered_IP > 0 & !is.na(rostered_IP)
-  ab_pos  <- rostered_AB > 0 & !is.na(rostered_AB)
-  mean_IP <- if (any(ip_pos)) mean(rostered_IP[ip_pos]) else NA_real_
-  mean_AB <- if (any(ab_pos)) mean(rostered_AB[ab_pos]) else NA_real_
-
-  # Per spec §6 stability note: if mean is 0 or NaN, treat volume weight as 1
-  if (is.na(mean_IP) || mean_IP == 0) mean_IP <- 1.0
-  if (is.na(mean_AB) || mean_AB == 0) mean_AB <- 1.0
-
-  # Volume weight vectors
-  w_IP        <- rostered_IP / mean_IP
-  w_AB        <- rostered_AB / mean_AB
-  w_IP[is.na(w_IP)] <- 0
-  w_AB[is.na(w_AB)] <- 0
+  # Season-total value of beating `reference` (positive = better), e.g. runs
+  # saved for ERA or hits gained for AVG.
+  rate_extras <- function(cat, reference) {
+    scale <- RATE_STAT_FORMULAS[[cat]]$scale
+    if (is.null(scale)) scale <- 1
+    sign <- if (cat %in% inverse_cats) -1 else 1
+    ex <- volume_of(cat) * sign * (rostered_proj[[cat]] - reference) / scale
+    ex[is.na(ex)] <- 0
+    ex
+  }
 
   # ---------------------------------------------------------------------------
   # Step 5 (continued) — Compute Pool[c] and volume-weighted contrib
@@ -698,19 +672,13 @@ pvm <- function(
   contrib_vol <- matrix(NA_real_, nrow = n_rostered, ncol = length(scored_cats))
   colnames(contrib_vol) <- scored_cats
 
-  # extras matrices for pool_average and fixed_baseline
-  extras <- matrix(NA_real_, nrow = n_rostered, ncol = length(scored_cats))
-  colnames(extras) <- scored_cats
-
   Pool <- stats::setNames(numeric(length(scored_cats)), scored_cats)
 
   if (identical(rate_pool, "ip_weighted")) {
     # ------- Option A: ip_weighted -------
     for (cat in scored_cats) {
-      if (cat %in% ip_cats) {
-        contrib_vol[, cat] <- contrib[, cat] * w_IP
-      } else if (cat %in% ab_cats) {
-        contrib_vol[, cat] <- contrib[, cat] * w_AB
+      if (cat %in% scored_rate_cats) {
+        contrib_vol[, cat] <- contrib[, cat] * volume_weight(volume_of(cat))
       } else {
         contrib_vol[, cat] <- contrib[, cat]
       }
@@ -733,39 +701,17 @@ pvm <- function(
     # Under "clip": contrib_vol = pmax(ex, 0)  → pvm in [0,1], sums to 1.
     # Under "negative": contrib_vol = ex        → positive pvm values sum to 1.
     for (cat in scored_cats) {
-      if (cat %in% ip_cats) {
-        pos_mask <- contrib[, cat] > 0 & ip_pos
-        if (any(pos_mask, na.rm = TRUE)) {
-          mean_pool_stat <- mean(rostered_proj[[cat]][pos_mask], na.rm = TRUE)
+      if (cat %in% scored_rate_cats) {
+        vol <- volume_of(cat)
+        pos_mask <- contrib[, cat] > 0 & !is.na(vol) & vol > 0
+        reference <- if (any(pos_mask, na.rm = TRUE)) {
+          mean(rostered_proj[[cat]][pos_mask], na.rm = TRUE)
         } else {
-          mean_pool_stat <- RS[cat]  # fallback
+          RS[cat] # fallback
         }
-        # ERA extras: IP * (mean_pool_ERA - player_ERA) / 9 for ERA
-        # WHIP extras: IP * (mean_pool_WHIP - player_WHIP)
-        entry <- rate_stat_registry[[cat]]
-        if (!is.null(entry) && entry$scale != 1) {
-          # scale == 9: ERA
-          ex <- rostered_IP * (mean_pool_stat - rostered_proj[[cat]]) / entry$scale
-        } else {
-          # scale == 1: WHIP
-          ex <- rostered_IP * (mean_pool_stat - rostered_proj[[cat]])
-        }
-        ex[is.na(ex)] <- 0
-        extras[, cat] <- ex
+        ex <- rate_extras(cat, reference)
         # Pool = sum of positive extras; guarantees Pool > 0 whenever any
-        # pitcher beats the pool mean and avoids cancellation.
-        Pool[cat] <- sum(pmax(ex, 0), na.rm = TRUE)
-        contrib_vol[, cat] <- if (sub_replacement == "clip") pmax(ex, 0) else ex
-      } else if (cat %in% ab_cats) {
-        pos_mask <- contrib[, cat] > 0 & ab_pos
-        if (any(pos_mask, na.rm = TRUE)) {
-          mean_pool_stat <- mean(rostered_proj[[cat]][pos_mask], na.rm = TRUE)
-        } else {
-          mean_pool_stat <- RS[cat]
-        }
-        ex <- rostered_AB * (rostered_proj[[cat]] - mean_pool_stat)
-        ex[is.na(ex)] <- 0
-        extras[, cat] <- ex
+        # player beats the pool mean and avoids cancellation.
         Pool[cat] <- sum(pmax(ex, 0), na.rm = TRUE)
         contrib_vol[, cat] <- if (sub_replacement == "clip") pmax(ex, 0) else ex
       } else {
@@ -784,23 +730,8 @@ pvm <- function(
     # cancellation when above-replacement players straddle the fixed baseline.
     # contrib_vol = pmax(ex, 0) under clip; raw ex under negative.
     for (cat in scored_cats) {
-      if (cat %in% ip_cats) {
-        bl_cat <- baseline[[cat]]
-        entry  <- rate_stat_registry[[cat]]
-        if (!is.null(entry) && entry$scale != 1) {
-          ex <- rostered_IP * (bl_cat - rostered_proj[[cat]]) / entry$scale
-        } else {
-          ex <- rostered_IP * (bl_cat - rostered_proj[[cat]])
-        }
-        ex[is.na(ex)] <- 0
-        extras[, cat]      <- ex
-        Pool[cat]          <- sum(pmax(ex, 0), na.rm = TRUE)
-        contrib_vol[, cat] <- if (sub_replacement == "clip") pmax(ex, 0) else ex
-      } else if (cat %in% ab_cats) {
-        bl_cat <- baseline[[cat]]
-        ex <- rostered_AB * (rostered_proj[[cat]] - bl_cat)
-        ex[is.na(ex)] <- 0
-        extras[, cat]      <- ex
+      if (cat %in% scored_rate_cats) {
+        ex <- rate_extras(cat, baseline[[cat]])
         Pool[cat]          <- sum(pmax(ex, 0), na.rm = TRUE)
         contrib_vol[, cat] <- if (sub_replacement == "clip") pmax(ex, 0) else ex
       } else {
@@ -900,42 +831,22 @@ pvm <- function(
   # ---------------------------------------------------------------------------
   # Step 10 — Assemble output data frame
   # ---------------------------------------------------------------------------
-  # pvm columns: named pvm_<CAT>
-  pvm_cols <- as.data.frame(
-    pvm_mat,
-    row.names = seq_len(n_rostered)
-  )
-  names(pvm_cols) <- paste0("pvm_", scored_cats)
-  pvm_cols$total_pvm <- total_pvm_vec
-
-  if (include_raw) {
-    contrib_df <- as.data.frame(
-      contrib[, scored_cats, drop = FALSE],
-      row.names = seq_len(n_rostered)
-    )
-    names(contrib_df) <- paste0("contrib_", scored_cats)
-    result <- cbind(contrib_df, pvm_cols)
-  } else {
-    result <- pvm_cols
-  }
-
-  # Prepend player_type column (mirrors par() / zar() convention).
-  result <- cbind(
-    data.frame(
-      player_type = ifelse(is_pitcher_row, "pitcher", "batter"),
-      stringsAsFactors = FALSE
+  result <- .valuation_output(
+    source = rostered_proj,
+    values = c(
+      if (include_raw) .value_columns(contrib, "contrib", scored_cats),
+      .value_columns(pvm_mat, "pvm", scored_cats),
+      list(total_pvm = total_pvm_vec)
     ),
-    result
+    config = config,
+    units = "budget_fraction",
+    anchor = "replacement",
+    player_type = ifelse(is_pitcher_row, "pitcher", "batter"),
+    position = rostered_positions,
+    rostered = .rostered_flag(replacement)[rostered_mask]
   )
-
-  # Preserve row identity from rostered projection rows
-  rownames(result) <- rownames(rostered_proj)
-
-  # ---------------------------------------------------------------------------
-  # Step 11 — Attach output attributes
-  # ---------------------------------------------------------------------------
-  attr(result, "units")  <- "budget_fraction"
-  attr(result, "anchor") <- "replacement"
+  # Category weights behind total_pvm; they sum to 1
+  attr(result, "cat_pct") <- stats::setNames(cw_vec, scored_cats)
 
   result
 }

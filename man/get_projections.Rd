@@ -38,8 +38,14 @@ always-present columns are \code{player_id}, \code{player_name}, \code{team}, \c
 \code{pos_eligibility}, and \code{player_type}. Position strings use \code{|} as the
 multi-position separator (e.g. \code{"SS|OF"}). Pitcher rows additionally
 include derived \code{svhd} and \code{so}. Other stat columns are passed through
-from FanGraphs with column names lowercased. The output plugs into
-\code{\link[=replacement_level]{replacement_level()}} and \code{\link[=sgp]{sgp()}} without further reshaping.
+from FanGraphs with column names lowercased, so each scored category is
+found under its own name: \code{`k/9`} for \code{K/9}, \code{`k\%`} for
+\verb{K\%_BATTER} and \verb{K\%_PITCHER}. Strikeout stats are supplied under both
+spellings (\code{k} and \code{so} for pitchers, \code{`k/9`} and \code{`so/9`},
+\code{`k\%`} and \code{`so\%`}), and \code{K/BB} is named \code{`so/bb`}. The output
+plugs into \code{\link[=replacement_level]{replacement_level()}} and \code{\link[=sgp]{sgp()}} without further
+reshaping. Some categories are missing from some systems (e.g. \code{QS} from
+ZiPS).
 }
 \description{
 Retrieves projections for the current MLB season from one of six FanGraphs
@@ -49,7 +55,7 @@ The returned tibble is in long format: one row per player, with a
 \code{player_type} column (\code{"batter"} / \code{"pitcher"}) distinguishing the two
 groups. \code{svhd} is derived as \code{sv + hld}. Pitcher rows include an \code{so}
 column: when FanGraphs supplies \code{SO}, it is passed through (lowercased);
-otherwise it is derived as \code{k_per_9 * ip / 9}.
+otherwise it is derived as \code{`k/9` * ip / 9}.
 }
 \examples{
 \dontrun{

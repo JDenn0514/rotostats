@@ -326,9 +326,8 @@ test_that("keeper = TRUE resolves to the default keeper list", {
   cfg <- make_cfg(keeper = TRUE)
   expect_true(is.list(cfg$keeper))
   expect_true(isTRUE(cfg$keeper$is_keeper))
-  expect_equal(cfg$keeper$method, "pool_shrink")
-  expect_equal(cfg$keeper$keeper_col, "is_keeper")
-  expect_null(cfg$keeper$salary_col)
+  expect_equal(cfg$keeper$method, "salary_adjust")
+  expect_equal(cfg$keeper$salary_col, "salary")
 })
 
 test_that("explicit keeper list with all fields round-trips", {
@@ -343,20 +342,36 @@ test_that("explicit keeper list with all fields round-trips", {
   expect_equal(cfg$keeper$salary_col, "keeper_salary")
 })
 
-test_that("keeper method 'salary_adjust' without salary_col aborts", {
+test_that("salary_col defaults to 'salary' and keeper_col is optional", {
+  for (method in c("salary_adjust", "none")) {
+    cfg <- make_cfg(keeper = list(is_keeper = TRUE, method = method))
+    expect_equal(cfg$keeper$method, method)
+    expect_equal(cfg$keeper$salary_col, "salary")
+  }
+})
+
+test_that("salary_col must be a single non-empty string", {
+  for (bad in list("", NA_character_, c("a", "b"), 5)) {
+    expect_error(
+      make_cfg(keeper = list(
+        is_keeper = TRUE, method = "salary_adjust", salary_col = bad
+      )),
+      class = "rotostats_error_missing_keeper_salary_col"
+    )
+  }
+})
+
+test_that("the removed 'pool_shrink' method aborts and names its replacement", {
   expect_error(
-    make_cfg(keeper = list(
-      is_keeper  = TRUE,
-      method     = "salary_adjust",
-      keeper_col = "is_keeper"
-    )),
-    class = "rotostats_error_missing_keeper_salary_col"
+    make_cfg(keeper = list(is_keeper = TRUE, method = "pool_shrink")),
+    "salary_adjust",
+    class = "rotostats_error_invalid_keeper_config"
   )
 })
 
 test_that("keeper list missing required fields aborts", {
   expect_error(
-    make_cfg(keeper = list(method = "pool_shrink")),
+    make_cfg(keeper = list(method = "salary_adjust")),
     class = "rotostats_error_invalid_keeper_config"
   )
 })

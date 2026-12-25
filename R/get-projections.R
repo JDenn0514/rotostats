@@ -10,7 +10,7 @@
 #' `player_type` column (`"batter"` / `"pitcher"`) distinguishing the two
 #' groups. `svhd` is derived as `sv + hld`. Pitcher rows include an `so`
 #' column: when FanGraphs supplies `SO`, it is passed through (lowercased);
-#' otherwise it is derived as `k_per_9 * ip / 9`.
+#' otherwise it is derived as `` `k/9` * ip / 9 ``.
 #'
 #' @param source One of `"steamer"` (default), `"zips"`, `"atc"`,
 #'   `"fangraphsdc"`, `"thebat"`, `"thebatx"`, or `"custom"`.
@@ -32,8 +32,14 @@
 #'   `pos_eligibility`, and `player_type`. Position strings use `|` as the
 #'   multi-position separator (e.g. `"SS|OF"`). Pitcher rows additionally
 #'   include derived `svhd` and `so`. Other stat columns are passed through
-#'   from FanGraphs with column names lowercased. The output plugs into
-#'   [`replacement_level()`] and [`sgp()`] without further reshaping.
+#'   from FanGraphs with column names lowercased, so each scored category is
+#'   found under its own name: `` `k/9` `` for `K/9`, `` `k%` `` for
+#'   `K%_BATTER` and `K%_PITCHER`. Strikeout stats are supplied under both
+#'   spellings (`k` and `so` for pitchers, `` `k/9` `` and `` `so/9` ``,
+#'   `` `k%` `` and `` `so%` ``), and `K/BB` is named `` `so/bb` ``. The output
+#'   plugs into [`replacement_level()`] and [`sgp()`] without further
+#'   reshaping. Some categories are missing from some systems (e.g. `QS` from
+#'   ZiPS).
 #'
 #' @seealso [`sgp()`], [`replacement_level()`]
 #'

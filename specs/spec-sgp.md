@@ -164,8 +164,9 @@ Method controlled by `rate_conversion`:
   WHIP_SGP[i] = (avg_WHIP − (pool_WH + player_WH) / (pool_IP + player_IP))     / whip_denom
   AVG_SGP[i]  = ((pool_H  + player_H) / (pool_AB  + player_AB) − avg_AVG)      / avg_denom
   ```
-  Pool constants (`pool_ER`, `pool_IP`, etc.) represent the average team's contribution
-  from the remaining rostered pitchers / batters. Controlled by `pool_baseline`:
+  Pool constants (`pool_ER`, `pool_IP`, etc.) are the totals of **one average team**, not
+  of the league: SGP denominators measure gaps between teams, so the marginal effect must
+  be measured on a single team's rate. Controlled by `pool_baseline`:
 
   - `"projection_pool"` **(default):** Pool derived from the top N projected pitchers
     (or batters for AVG) by projected playing time in the current season. Pool size is
@@ -181,7 +182,11 @@ Method controlled by `rate_conversion`:
     where `primary_hitter_slots` = {C, 1B, 2B, 3B, SS, OF, DH} — UTIL, MI, CI
     excluded because combo slots have no independent pool and each player is counted
     once at their valuation position (consistent with `replacement_level()`). Example:
-    12 teams × 9 pitcher slots = top 108 pitchers. Pool totals computed once and
+    12 teams × 9 pitcher slots = top 108 pitchers. The league pool is then scaled to one
+    team: `team_share = (pool_size / n_teams) / players_in_pool`, which is `1 / n_teams`
+    when the pool is full, and every pool total is multiplied by it. When fewer players
+    are projected than the league rosters, this still implies a full team's playing time.
+    Pool totals computed once and
     applied to all evaluated players (fixed-constant approximation). Approximation
     error ≈ `player_IP / (pool_IP + player_IP)` — small for relievers (~5%),
     moderate for elite starters (~15%). Smart Fantasy Baseball standard approach.
@@ -420,10 +425,10 @@ Returns a data frame with one row per player:
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `sgp_[cat]` | numeric | SGP per category; one column per scored category. Non-slash category names preserve case (`sgp_ERA`, `sgp_FIP`, `sgp_HR`). Slash-containing rate-stat categories (`K/9`, `BB/9`, `HR/9`) are sanitized to lowercase `_per_` form (`sgp_k_per_9`, `sgp_bb_per_9`, `sgp_hr_per_9`) to keep results round-trippable through `data.frame()` |
+| `sgp_[cat]` | numeric | SGP per category; one column per scored category. The category name is used exactly as scored (`` `sgp_K/9` ``) |
 | `total_sgp` | numeric | Sum of `sgp_[cat]` across all scored categories |
 
-No output attributes. `attr(denominators, "rate_conversion")` on the input denominators is consumed at call time to detect method incompatibilities; no corresponding attribute is set on the output.
+Identity columns and attributes follow the shared layout in `?valuation_output`. `attr(denominators, "rate_conversion")` on the input denominators is consumed at call time to detect method incompatibilities; it is not copied to the output.
 
 ---
 

@@ -120,7 +120,7 @@ test_that("AC-5 SP and RP use separate replacement baselines", {
 # §4 Output Column Contract Tests
 # ---------------------------------------------------------------------------
 
-test_that("include_raw = FALSE: only par_[cat] and total_par columns", {
+test_that("include_raw = FALSE: identity, par_[cat] and total_par columns", {
   fx     <- make_par_counting_fixture()
   result <- par(fx$replacement, fx$denominators,
                 league_history = fx$league_history, include_raw = FALSE)
@@ -128,7 +128,8 @@ test_that("include_raw = FALSE: only par_[cat] and total_par columns", {
 
   expect_equal(
     sort(names(result)),
-    sort(c("player_type", paste0("par_", scored_cats), "total_par"))
+    sort(c("player_id", "player_name", "player_type", "position", "rostered",
+           paste0("par_", scored_cats), "total_par"))
   )
   expect_false(any(grepl("^sgp_", names(result))))
 })

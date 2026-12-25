@@ -90,7 +90,8 @@ make_config <- function(n_teams) {
     n_teams       = n_teams,
     roster_slots  = c(C = 1L, `1B` = 1L, OF = 2L),
     pitcher_slots = c(SP = 3L, RP = 2L),
-    categories    = c("HR", "R", "SB", "K", "SV"),
+    batting_categories = c("HR", "R", "SB"),
+    pitcher_categories = c("K", "SV"),
     budget        = 260L
   )
 }
@@ -295,7 +296,7 @@ run_zar_safe <- function(proj, cfg, pitcher_pool_arg = "combined") {
     zaa_result_for_dist <- zaa(
       replacement  = repl,
       pitcher_pool = pitcher_pool_arg,
-      hitter_pool  = "positional"
+      batter_pool  = "positional"
     )
     dist <- attr(zaa_result_for_dist, "distribution")
 
@@ -325,9 +326,9 @@ run_zar_safe <- function(proj, cfg, pitcher_pool_arg = "combined") {
 # (ERA/WHIP sign flip) is included for completeness but will not be exercised.
 #
 # The distribution lookup follows zar()'s logic exactly:
-#   Hitters (hitter_pool = "positional"): dist[[pos]][[cat]]
-#   Pitchers (pitcher_pool = "combined"): dist[[cat]]
-#   Pitchers (pitcher_pool = "split"):    dist[[pos]][[cat]]
+#   Hitters (batter_pool = "positional"): dist$batter[[pos]][[cat]]
+#   Pitchers (pitcher_pool = "combined"): dist$pitcher[[cat]]
+#   Pitchers (pitcher_pool = "split"):    dist$pitcher[[pos]][[cat]]
 # ---------------------------------------------------------------------------
 
 compute_band_mean_zar <- function(zar_result, replacement_obj, dist,
@@ -385,21 +386,18 @@ compute_band_mean_zar <- function(zar_result, replacement_obj, dist,
       if (is.na(band_stat)) next
 
       # Step 3: distribution lookup — mirrors zar()'s extraction logic
-      #   Hitters (hitter_pool = "positional"): dist[[pos]][[cat]]
-      #   Pitchers (pitcher_pool = "combined"): dist[[cat]]
-      #   Pitchers (pitcher_pool = "split"):    dist[[pos]][[cat]]
+      #   Hitters (batter_pool = "positional"): dist$batter[[pos]][[cat]]
+      #   Pitchers (pitcher_pool = "combined"): dist$pitcher[[cat]]
+      #   Pitchers (pitcher_pool = "split"):    dist$pitcher[[pos]][[cat]]
       is_pitcher_pos <- pos %in% c("SP", "RP", "P")
       if (is_pitcher_pos) {
         use_nested <- identical(pitcher_pool_arg, "split")
       } else {
-        use_nested <- TRUE  # hitter_pool = "positional" -> nested
+        use_nested <- TRUE  # batter_pool = "positional" -> nested
       }
 
-      d <- if (use_nested && !is.null(dist[[pos]]) && !is.null(dist[[pos]][[cat]])) {
-        dist[[pos]][[cat]]
-      } else {
-        dist[[cat]]
-      }
+      side_dist <- dist[[if (is_pitcher_pos) "pitcher" else "batter"]]
+      d <- if (use_nested) side_dist[[pos]][[cat]] else side_dist[[cat]]
       if (is.null(d) || is.null(d$mean) || is.null(d$sd)) next
       if (is.na(d$sd) || d$sd == 0) {
         # Degenerate pool: zar() stores 0 for both; error is 0
@@ -509,11 +507,8 @@ compute_band_mean_violations <- function(zar_result, replacement_obj, dist,
         use_nested <- TRUE
       }
 
-      d <- if (use_nested && !is.null(dist[[pos]]) && !is.null(dist[[pos]][[cat]])) {
-        dist[[pos]][[cat]]
-      } else {
-        dist[[cat]]
-      }
+      side_dist <- dist[[if (is_pitcher_pos) "pitcher" else "batter"]]
+      d <- if (use_nested) side_dist[[pos]][[cat]] else side_dist[[cat]]
       if (is.null(d) || is.null(d$mean) || is.null(d$sd)) next
       if (is.na(d$sd) || d$sd == 0) {
         if (abs(0 - stored_offset) >= threshold) n_violations <- n_violations + 1L
@@ -590,6 +585,7 @@ check_identity <- function(result, pos_assignments) {
       idx <- which(pos_vec == pos)
       if (length(idx) < 2L) next
       pos_offsets <- offsets[idx]
+      if (all(is.na(pos_offsets))) next # category of the other side
       range_err   <- diff(range(pos_offsets, na.rm = TRUE))
       max_err     <- max(max_err, range_err, na.rm = TRUE)
     }
@@ -640,7 +636,8 @@ compute_rank_rho <- function(result_prev, result_curr, cols = "total_zar") {
       valid_cols <- intersect(cols, names(result))
       if (length(valid_cols) == 0L) return(rep(NA_real_, length(common_ids)))
       idx <- match(common_ids, result$player_id)
-      rowSums(result[idx, valid_cols, drop = FALSE], na.rm = FALSE)
+      # categories of the other side are NA
+      rowSums(result[idx, valid_cols, drop = FALSE], na.rm = TRUE)
     }
   }
 

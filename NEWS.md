@@ -48,7 +48,114 @@
   * `pool_sizes(config)`: the named-list element `$hitters` is now
     `$batters`.
 
+* `inverse_categories()` now includes `BB%_PITCHER`, `K%_BATTER`, and
+  `SO%_BATTER`.
+
+* Leagues that score a rate stat must supply its volume column in
+  `projections` (`PA` for `OBP`, `OPS`, and batter percentages; `TBF` for
+  pitcher percentages; `BB` for `SO/BB`). `replacement_level()` and `zaa()`
+  abort with `rotostats_error_missing_column` otherwise.
+
+* `sgp()`, `zaa()`, `zar()`, `par()`, and `pvm()` now return tibbles in one
+  shared layout, described in `?valuation_output`:
+
+  * Identity columns come first: `player_id`, `player_name`, `player_type`,
+    `position` (not `sgp()`), and `rostered` (`zar()`, `par()`, `pvm()`).
+  * Category columns use the category exactly as scored: `` `sgp_K/9` ``
+    replaces `sgp_k_per_9`, and likewise for `zaa_`, `zar_`, and `par_`.
+  * All outputs carry `units`, `anchor`, `batting_categories`, and
+    `pitcher_categories` attributes. `pvm()` adds `cat_pct`, its category
+    weights. `zaa()`'s `position_labels` attribute is now the `position` column.
+  * `par()` leaves out players that custom `position_assignments` give no
+    position, as `zar()` and `pvm()` already did.
+  * `replacement_stats` and `cliff_metric` from `replacement_level()` and
+    `replacement_from_prices()` are tibbles too.
+
+  Tibbles do not simplify: use `x[["col"]]` where `x[, "col"]` was used.
+
+* `get_projections()` names rate stats after the scoring categories, so its
+  output works in every valuation function without renaming: `k_per_9`,
+  `bb_per_9`, `hr_per_9`, `k_pct`, and `bb_pct` are now `` `k/9` ``,
+  `` `bb/9` ``, `` `hr/9` ``, `` `k%` ``, and `` `bb%` ``; `k_per_bb` is now
+  `` `so/bb` ``. Strikeout stats come under both `k` and `so` spellings, so
+  leagues scoring `K` no longer have to copy `so`.
+
+* `league_config()`: the keeper method `"pool_shrink"` is gone. Use
+  `"salary_adjust"`, now what `keeper = TRUE` means, with salaries in a
+  `salary` column. In a list, `salary_col` defaults to `"salary"` and
+  `keeper_col` is optional. `salary_col` names a column of the `keepers`
+  table, not of the projections.
+
+* `httr2` 1.1.0 or later is required; `get_projections()` already failed with
+  older versions.
+
+## New features
+
+* `replacement_level()` marks the players who fill the league's roster spots,
+  combo slots (`UTIL`, `MI`, `CI`) included. `zar()`, `par()`, and `pvm()`
+  return the flag as `rostered`, identical across methods.
+
+* `dollar_values()` converts `par()`, `zar()`, and `pvm()` output into auction
+  prices. Each side's budget goes to its rostered players in proportion to
+  value above replacement, with a $1 minimum, so prices sum to
+  `n_teams * budget`. Pass a list to price several methods side by side,
+  `include_cat = TRUE` to attribute prices to categories, and `pivot = TRUE`
+  for one row per player and method.
+
+* `adjust_keeper_inflation()`, or the `keepers` argument of `dollar_values()`,
+  reprices the open players of a keeper league for the money left after
+  keeper salaries, and reports each keeper's surplus. The sides of a two-way
+  player are kept separately.
+
 ## Bug fixes
+
+* `pvm()`: stats of the other side, such as home runs allowed by pitchers or
+  strikeouts by batters, no longer count toward a category's pool. With
+  `get_projections()` output, shares of `R`, `HR`, and `SO` summed to well
+  under 1, so those categories were underweighted in `total_pvm`. The
+  `contrib_<CAT>` columns of the other side are now `NA`, as documented.
+
+* `zaa(stats = )` splits `pos_eligibility` on `"|"`, the separator the rest of
+  the package uses. Multi-position players had formed pools of their own.
+
+* `replacement_level()`, `zaa()`, `zar()`, `pvm()`, and `par()` now support
+  every rate stat that `sgp()` does. Previously OBP, SLG, OPS, K/9, and
+  others were treated as counting stats in some or all of these functions, so
+  playing time was ignored. Values for leagues scoring those stats change.
+
+* `replacement_level()`: categories with a slash (`K/9`, `BB/9`, `HR/9`) no
+  longer vanish from `replacement_stats`, which had made their `zar()`
+  column all `NA`. Side-suffixed categories (`K%_BATTER`) are read from their
+  source column (`K%`) instead of aborting, and `XFIP` no longer aborts.
+
+* `par()`: categories whose replacement line lacked a volume or component
+  column (`OBP`, `OPS`) are no longer `NA` for every player, and category
+  names containing `%` no longer cause an error.
+
+* Two-way players listed as a batter row and a pitcher row with the same
+  `player_id` are now valued correctly by `par()` and `pvm()`, which had
+  treated both rows as batters. `replacement_level()` no longer counts the
+  pitcher row in the batter pool, and `two_way_players` now detects them.
+
+* `replacement_level(multi_pos = "primary")` keeps the inferred SP/RP role of
+  pitchers whose eligibility is a bare `"P"`.
+
+* `sgp()` and `par()`: rate stats are now blended into one average team's
+  playing time instead of the whole league's. SGP denominators measure gaps
+  between teams, so the old league-sized pool understated the spread in
+  ERA, WHIP, AVG, and other rate-stat contributions by roughly a factor of
+  `n_teams`. Rate-stat SGP and PAR, and therefore `total_sgp` and
+  `total_par`, change substantially.
+
+* `sgp()`: the OPS baseline mixed a numerator over all projected players with
+  a denominator over the player pool only, distorting `sgp_OPS`. Both now use
+  the pool.
+
+* `pvm()`: `rate_pool = "pool_average"` and `"fixed_baseline"` no longer
+  reward low values of higher-is-better pitching rates such as K/9.
+
+* `sgp()`: the zero-playing-time warning no longer lists batters for having
+  no IP, or pitchers for having no AB.
 
 * `zar()` / `zaa()`: fix cross-side z-score contamination caused by the
   FanGraphs pitcher endpoint returning columns named `hr` / `r` / `avg`
@@ -74,7 +181,7 @@
 
 * `get_projections()` pitcher rows gain a derived `so` column. When
   FanGraphs supplies `SO`, it is passed through (lowercased); otherwise
-  the column is derived as `so = k_per_9 * ip / 9` so that strikeouts can
+  the column is derived as `so = k/9 * ip / 9` so that strikeouts can
   be scored as a counting category without downstream arithmetic.
 
 * `get_projections()` output now plugs directly into `replacement_level()`
@@ -301,7 +408,7 @@
 * `get_projections()` now returns a tibble with snake_case column names.
   Identifier columns are `player_id`, `player_name`, `team`, `league`,
   `pos_eligibility`, and `player_type`. Stat columns are lowercased
-  (`ab`, `hr`, `k_per_9`, etc.). Existing code that referenced columns
+  (`ab`, `hr`, `` `k/9` ``, etc.). Existing code that referenced columns
   like `PlayerName`, `playerid`, `League`, `SVHD`, or `K_per_9` must be
   updated.
 

@@ -6,7 +6,6 @@
 # Internal:
 #   RATE_STAT_FORMULAS         (named list of formula descriptors)
 #   .validate_rate_stat_formulas() (override validator)
-#   .sgp_col_name()            (SGP column-name sanitizer)
 
 # ---------------------------------------------------------------------------
 # Internal constant
@@ -404,15 +403,4 @@ rate_stat_formulas <- function() {
     return(entry$source_col)
   }
   cat
-}
-
-# Turn a category name into its SGP column name. Slash-containing names
-# (K/9, BB/9, HR/9) become sgp_k_per_9 etc.; non-slash names preserve case
-# (sgp_HR, sgp_ERA) for backward compatibility.
-#' @noRd
-.sgp_col_name <- function(cats) {
-  has_slash <- grepl("/", cats, fixed = TRUE)
-  out <- cats
-  out[has_slash] <- tolower(gsub("/", "_per_", out[has_slash], fixed = TRUE))
-  paste0("sgp_", out)
 }

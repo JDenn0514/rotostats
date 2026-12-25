@@ -59,37 +59,14 @@ with \code{rotostats_error_missing_config_field} when this is \code{NULL}
 and \code{rate_conversion = "blended_pool"}.}
 }
 \value{
-A plain \code{data.frame} with one row per player (row order matches
-\code{attr(replacement, "projections")}):
-\describe{
-\item{\code{par_[CAT]}}{One numeric column per scored category named
-\code{par_<CAT>} (uppercase, matching \code{sgp()} convention).  Value
-is the player's SGP minus the replacement-level SGP for their
-assigned position.  \code{NA} when any input SGP is \code{NA} or the
-player has no position assignment.}
-\item{\code{total_par}}{\code{rowSums()} across all \code{par_[CAT]}
-columns with \code{na.rm = TRUE}.  Mixed batter/pitcher pools carry
-\code{NA} for opposite-side categories (a batter has \code{NA} for
-K/SV; a pitcher has \code{NA} for HR/R/SB), so \code{na.rm = TRUE}
-is required for the sum to reflect each player's contribution.}
-\item{\code{sgp_[CAT]}}{(only when \code{include_raw = TRUE}) Raw SGP
-per category from the first internal \code{sgp()} call, before
-replacement subtraction.}
-\item{\code{total_sgp}}{(only when \code{include_raw = TRUE})
-\code{rowSums()} across \code{sgp_[CAT]} columns,
-\code{na.rm = FALSE}.}
-}
+A tibble in the shared layout described in \link{valuation_output}:
+\verb{par_<CAT>} per scored category, the player's SGP minus the
+replacement-level SGP at their position, then \code{total_par}. With
+\code{include_raw = TRUE} the \code{\link[=sgp]{sgp()}} values precede them. Categories of the
+other side are \code{NA}, and \code{total_par} skips \code{NA}s.
 
-The returned data frame carries three attributes:
-\describe{
-\item{\code{replacement_sgp}}{Named list.  Keys are position names
-(e.g., \code{"SP"}, \code{"RP"}, \code{"C"}, \code{"1B"}).  Values
-are named numeric vectors whose names are scored category names and
-whose values are the replacement-level SGP for that position and
-category.}
-\item{\code{units}}{\code{"sgp"}}
-\item{\code{anchor}}{\code{"replacement"}}
-}
+The attribute \code{replacement_sgp} is a list keyed by position; each element
+is a named vector of replacement-level SGP by category.
 }
 \description{
 Converts per-player projected statistics into Points Above Replacement (PAR)
@@ -187,7 +164,10 @@ head(result)
 \code{\link{sgp_denominators}} for calibrating the \code{denominators} input.
 
 Other valuation: 
+\code{\link{adjust_keeper_inflation}()},
+\code{\link{dollar_values}()},
 \code{\link{pvm}()},
+\code{\link{valuation_output}},
 \code{\link{zar}()}
 }
 \concept{valuation}

@@ -206,10 +206,10 @@ VALID_PLAYER_TYPES <- c("batters", "pitchers", "both")
 
 #' @noRd
 #' @description
-#' Maps raw FanGraphs column names to rotostats' snake_case contract.
-#' Every entry points at the final output name (no intermediate stop).
-#' Columns not in this map fall through to a generic `tolower()` pass
-#' inside `.normalize_projection_cols()`.
+#' Maps raw FanGraphs column names to rotostats' names. Every entry points at
+#' the final output name (no intermediate stop). Columns not in this map are
+#' lowercased by `.normalize_projection_cols()`, so rate stats keep the name
+#' they are scored under (`K/9` -> `k/9`, `K%` -> `k%`).
 PROJECTION_COLUMN_RENAME <- c(
   playerid   = "player_id",
   PlayerName = "player_name",
@@ -217,12 +217,7 @@ PROJECTION_COLUMN_RENAME <- c(
   League     = "league",
   minpos     = "pos",
   `wRC+`     = "wrc_plus",
-  `K/9`      = "k_per_9",
-  `BB/9`     = "bb_per_9",
-  `HR/9`     = "hr_per_9",
-  `K/BB`     = "k_per_bb",
-  `K%`       = "k_pct",
-  `BB%`      = "bb_pct"
+  `K/BB`     = "so/bb"
 )
 
 #' @noRd
@@ -236,13 +231,13 @@ PROJECTION_COLUMN_RENAME <- c(
       nm[hits] <- target
     }
   }
-  # Step 2: any column not already snake_case gets lowercased.
-  # Leaves map-produced names untouched (they're already snake_case).
+  # Step 2: any column not already lowercase gets lowercased.
+  # Leaves map-produced names untouched (they're already lowercase).
   # If lowering a column would collide with an existing (post-map) name,
-  # drop the losing column instead of keeping its non-snake_case form —
+  # drop the losing column instead of keeping its mixed-case form —
   # this preserves the map's preferred binding for that slot (e.g.
   # minpos->pos wins over a raw Pos column) while keeping the output
-  # strictly snake_case.
+  # strictly lowercase.
   drop_idx <- integer(0)
   untouched_idx <- which(!(nm %in% unname(PROJECTION_COLUMN_RENAME)))
   for (i in untouched_idx) {
@@ -275,9 +270,25 @@ PROJECTION_COLUMN_RENAME <- c(
 
 #' @noRd
 .derive_so <- function(df) {
-  if (!all(c("k_per_9", "ip") %in% names(df))) return(df)
+  if (!all(c("k/9", "ip") %in% names(df))) return(df)
   if ("so" %in% names(df)) return(df)
-  df$so <- df$k_per_9 * df$ip / 9
+  df$so <- df[["k/9"]] * df$ip / 9
+  df
+}
+
+# FanGraphs mixes K and SO, and leagues score strikeouts under either name.
+# Supply both spellings of each strikeout stat. Batter `so` has no `k` twin
+# because `K` is a pitching category.
+#' @noRd
+.add_strikeout_names <- function(df, player_type) {
+  pairs <- list(c("k/9", "so/9"), c("k%", "so%"))
+  if (player_type == "pitchers") {
+    pairs <- c(pairs, list(c("k", "so")))
+  }
+  for (pair in pairs) {
+    have <- pair %in% names(df)
+    if (sum(have) == 1L) df[[pair[!have]]] <- df[[pair[have]]]
+  }
   df
 }
 
@@ -366,6 +377,7 @@ PROJECTION_COLUMN_RENAME <- c(
     df <- .derive_so(df)
     if (!("pos" %in% names(df))) df$pos <- "P"
   }
+  df <- .add_strikeout_names(df, player_type)
   df <- .normalize_pos_eligibility(df)
   .attach_player_type(df, if (player_type == "batters") "batter" else "pitcher")
 }

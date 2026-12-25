@@ -89,8 +89,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param multi_pos Character scalar.  `"highest_par"` (default), `"primary"`,
 #'   `"all"`, or `"custom"`.  Controls multi-eligible position assignment.
 #' @param position_assignments Named character vector (`player_id` → position)
-#'   or `NULL`.  Supplied by `dollar_values()` on pass 2+; `NULL` on first
-#'   call.
+#'   or `NULL` (default).  Starting positions; `multi_pos = "custom"` keeps them
+#'   unchanged.
 #' @param replacement_params Named list.  Override specific entries of
 #'   `default_replacement_params` (e.g., `list(band_width_K = 2L)`).
 #'   `cycle_history_window` (integer, default 5L): depth of the rolling
@@ -107,8 +107,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   \describe{
 #'     \item{`replacement_stats`}{data.frame — one row per position (positions
 #'       with `roster_slots > 0`, plus SP and RP).  Columns: `position`,
-#'       one column per scored category, `IP` for pitcher rows, `AB` for batter
-#'       rows when AVG/OBP/SLG scored, `n_band_players`, `cliff_detected`.}
+#'       one column per scored category, the volume columns behind the scored
+#'       rate stats (`IP` for pitcher rows; `AB`, `PA`, `TBF`, `BB` as
+#'       needed; see [rate_stat_denominators()]), `OBP` and `SLG` when `OPS`
+#'       is scored, `n_band_players`, `cliff_detected`.}
 #'     \item{`positional_adjustments`}{Named numeric vector of scarcity
 #'       premiums by position, or `NULL` on pass 1 when
 #'       `positional_adjustment_method = "sgp"`.}
@@ -123,8 +125,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'     \item{`params`}{Named list — convergence info, band/cliff settings,
 #'       iteration count, stat_units.}
 #'   }
-#'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`,
-#'   `converged`, `iterations`, `delta`.
+#'   Attributes: `stat_units`, `config`, `projections`, `position_assignments`
+#'   (one per projection row), `rostered` (logical, one per row: inside the
+#'   league's roster spots, combo slots included), `converged`, `iterations`,
+#'   `delta`.
 #'
 #' @seealso `replacement_from_prices()`, `default_replacement_params`,
 #'   `rate_stat_denominators()`, `league_config()`, `sgp_denominators()`
@@ -300,31 +304,46 @@ replacement_level <- function(
   # Step 27: Normalize column names to uppercase
   names(projections) <- toupper(names(projections))
 
-  # Build merged rate denominator lookup
-  rate_lookup <- RATE_STAT_DENOMINATORS
   if (!is.null(rate_denominators)) {
     names(rate_denominators) <- toupper(names(rate_denominators))
-    rate_lookup <- c(rate_lookup, rate_denominators)
-    # later entries override earlier (rate_denominators wins)
-    rate_lookup <- rate_lookup[!duplicated(names(rate_lookup), fromLast = TRUE)]
   }
 
   # Determine required columns
   batting_cats_upper <- toupper(config$batting_categories)
   pitcher_cats_upper <- toupper(config$pitcher_categories)
   cats_upper         <- c(batting_cats_upper, pitcher_cats_upper)
-  needs_ab <- any(
-    c("AVG", "OBP", "SLG", "OPS", "WOBA", "K%", "BB%") %in% batting_cats_upper
-  )
-  needs_ip <- length(pitcher_cats_upper) > 0L
 
-  stats_required <- union(
-    cats_upper,
-    c(
-      if (needs_ip) "IP" else character(0L),
-      if (needs_ab) "AB" else character(0L)
-    )
+  # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
+  batter_rate_vols  <- .rate_volume_cols(
+    batting_cats_upper, "batter", rate_denominators
   )
+  pitcher_rate_vols <- .rate_volume_cols(
+    pitcher_cats_upper, "pitcher", rate_denominators
+  )
+  projections <- .add_rate_source_cols(projections, cats_upper)
+
+  batter_vol_cols <- unique(c(
+    if (length(batter_rate_vols) > 0L) "AB",
+    batter_rate_vols
+  ))
+  pitcher_vol_cols <- unique(c(
+    if (length(pitcher_cats_upper) > 0L) "IP",
+    pitcher_rate_vols
+  ))
+  stats_required <- unique(c(cats_upper, pitcher_vol_cols, batter_vol_cols))
+
+  # Unscored components of multi-component stats (OBP/SLG for OPS). Carried on
+  # the replacement lines for par(); optional in `projections`.
+  .component_vols <- function(cats) {
+    comp <- .rate_component_cols(cats)
+    comp[
+      !names(comp) %in% cats_upper &
+        names(comp) %in% names(projections) &
+        comp %in% names(projections)
+    ]
+  }
+  batter_comp_vols  <- .component_vols(batting_cats_upper)
+  pitcher_comp_vols <- .component_vols(pitcher_cats_upper)
   id_cols_required <- c("PLAYER_ID", "PLAYER_NAME", "POS_ELIGIBILITY", "LEAGUE")
 
   # Step 29: Check for missing columns
@@ -384,28 +403,6 @@ replacement_level <- function(
       }
     }
     projections <- projections[keep, , drop = FALSE]
-  }
-
-  # Step 32: Rate stat denominator lookup
-  # Any scored category that is a known rate stat must resolve in rate_lookup.
-  # Use RATE_STAT_DENOMINATORS (the canonical set) as the membership test so
-  # new rate stats added to RATE_STAT_DENOMINATORS are automatically covered
-  # without requiring a parallel update to a hardcoded list here.
-  known_rate_stats_upper <- toupper(names(RATE_STAT_DENOMINATORS))
-  for (cat in cats_upper) {
-    if (cat %in% known_rate_stats_upper) {
-      if (!cat %in% names(rate_lookup)) {
-        cli::cli_abort(
-          c(
-            "Rate stat {.val {cat}} is not in the rate-stat denominator lookup.",
-            "i" = "Supply the denominator via {.code rate_denominators = c({cat} = \"AB\")}.",
-            "i" = "See {.fn rate_stat_denominators} for the built-in lookup."
-          ),
-          class = "rotostats_error_unknown_rate_stat",
-          call = call_env
-        )
-      }
-    }
   }
 
   # -------------------------------------------------------------------------
@@ -503,27 +500,36 @@ replacement_level <- function(
   # -------------------------------------------------------------------------
   scarcity_order <- c("C", "SS", "2B", "3B", "1B", "OF")
 
-  if (is.null(position_assignments)) {
-    # Seed: assign each player to a primary position that matches a key in
-    # replacement_stats. resolve_seed_pos() handles the DH-only-in-no-DH-
-    # league fallback so batter labels always match replacement_stats keys.
-    # For pitcher rows, the role inferred by infer_pitcher_roles() ("SP"/
-    # "RP") then overrides the seed so that bare-"P" eligibility (the
-    # get_projections() fallback for FanGraphs pitchers) is propagated as
-    # a valid position label rather than the literal "P".
-    primary_pos <- vapply(
-      projections$POS_ELIGIBILITY,
-      resolve_seed_pos,
-      character(1L),
-      active_batter_pos = active_batter_pos,
-      roster_slots = config$roster_slots,
-      USE.NAMES = FALSE
-    )
-    pitcher_seed <- !is.na(role)
-    primary_pos[pitcher_seed] <- role[pitcher_seed]
-    current_assignments <- stats::setNames(primary_pos, projections$PLAYER_ID)
+  # Seed: assign each player to a primary position that matches a key in
+  # replacement_stats. resolve_seed_pos() handles the DH-only-in-no-DH-
+  # league fallback so batter labels always match replacement_stats keys.
+  # For pitcher rows, the role inferred by infer_pitcher_roles() ("SP"/
+  # "RP") then overrides the seed so that bare-"P" eligibility (the
+  # get_projections() fallback for FanGraphs pitchers) is propagated as
+  # a valid position label rather than the literal "P".
+  primary_pos <- vapply(
+    projections$POS_ELIGIBILITY,
+    resolve_seed_pos,
+    character(1L),
+    active_batter_pos = active_batter_pos,
+    roster_slots = config$roster_slots,
+    USE.NAMES = FALSE
+  )
+  pitcher_seed <- !is.na(role)
+  primary_pos[pitcher_seed] <- role[pitcher_seed]
+  seed_assignments <- stats::setNames(primary_pos, projections$PLAYER_ID)
+
+  # Assignments are aligned with the rows of `projections` from here on, so the
+  # two rows of a two-way player keep separate positions.
+  current_assignments <- if (is.null(position_assignments)) {
+    seed_assignments
   } else {
-    current_assignments <- position_assignments
+    stats::setNames(
+      .assigned_positions(
+        position_assignments, projections$PLAYER_ID, .is_pitcher_row(projections)
+      ),
+      projections$PLAYER_ID
+    )
   }
 
   # -------------------------------------------------------------------------
@@ -537,10 +543,6 @@ replacement_level <- function(
   old_repl_stats_vec <- NULL
   delta <- NA_real_
   sgp_result <- NULL
-
-  # Determine which stats are counted (non-rate) vs rate
-  rate_cats_scored <- intersect(cats_upper, names(rate_lookup))
-  count_cats_scored <- setdiff(cats_upper, rate_cats_scored)
 
   repeat {
     # -----------------------------------------------------------------------
@@ -618,10 +620,7 @@ replacement_level <- function(
           !is.na(role) &
           role == pos
       } else {
-        player_ids_at_pos <- names(current_assignments)[
-          current_assignments == pos
-        ]
-        pos_mask <- projections$PLAYER_ID %in% player_ids_at_pos
+        pos_mask <- current_assignments %in% pos
       }
 
       pos_indices <- which(pos_mask)
@@ -771,16 +770,20 @@ replacement_level <- function(
       }
 
       # Compute replacement stat line for B_final
-      include_ip <- is_pitcher_pos || "IP" %in% cats_upper
-      include_ab <- !is_pitcher_pos && needs_ab
-
       band_df <- projections[B_final, , drop = FALSE]
       repl_line <- compute_replacement_stat_line(
         band_df = band_df,
         scored_cats = if (is_pitcher_pos) pitcher_cats_upper else batting_cats_upper,
-        rate_cats = rate_cats_scored,
-        include_ip = include_ip,
-        include_ab = include_ab
+        rate_vols = if (is_pitcher_pos) {
+          c(pitcher_rate_vols, pitcher_comp_vols)
+        } else {
+          c(batter_rate_vols, batter_comp_vols)
+        },
+        aux_cols = if (is_pitcher_pos) {
+          c("IP", pitcher_vol_cols, pitcher_comp_vols)
+        } else {
+          c(batter_vol_cols, batter_comp_vols)
+        }
       )
 
       n_band <- length(B_final)
@@ -804,19 +807,13 @@ replacement_level <- function(
     }
 
     # Determine which aux columns exist across all position rows
-    has_ip_col <- any(vapply(
-      repl_stats_list,
-      function(r) "IP" %in% names(r),
-      logical(1L)
-    ))
-    has_ab_col <- any(vapply(
-      repl_stats_list,
-      function(r) "AB" %in% names(r),
-      logical(1L)
-    ))
+    aux_cols_all <- setdiff(
+      unique(unlist(lapply(repl_stats_list, names))),
+      c(cats_upper, "n_band_players", "cliff_detected")
+    )
     aux_cols_all <- c(
-      if (has_ip_col) "IP" else character(0L),
-      if (has_ab_col) "AB" else character(0L)
+      intersect(c("IP", "AB"), aux_cols_all),
+      setdiff(aux_cols_all, c("IP", "AB"))
     )
 
     # Assemble replacement_stats data frame with uniform columns
@@ -841,7 +838,8 @@ replacement_level <- function(
         vals[["n_band_players"]] <- as.integer(row[["n_band_players"]])
         vals[["cliff_detected"]] <- as.logical(row[["cliff_detected"]])
         vals[["position"]] <- pos
-        as.data.frame(vals, stringsAsFactors = FALSE)
+        # check.names = FALSE keeps names such as "K/9" intact
+        as.data.frame(vals, stringsAsFactors = FALSE, check.names = FALSE)
       })
     )
 
@@ -906,10 +904,9 @@ replacement_level <- function(
       # For each multi-eligible player, assign to position with highest PAR
       multi_eligible_mask <- grepl("\\|", projections$POS_ELIGIBILITY) &
         !grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY)
-      multi_player_ids <- projections$PLAYER_ID[multi_eligible_mask]
 
-      for (pid in multi_player_ids) {
-        player_row <- projections[projections$PLAYER_ID == pid, , drop = FALSE]
+      for (i in which(multi_eligible_mask)) {
+        player_row <- projections[i, , drop = FALSE]
         elig_pos <- strsplit(player_row$POS_ELIGIBILITY, "\\|")[[1]]
         elig_batter <- setdiff(elig_pos, c("SP", "RP", "P"))
         elig_batter <- intersect(elig_batter, active_batter_pos)
@@ -936,28 +933,12 @@ replacement_level <- function(
         )
 
         best_pos <- elig_batter[which.max(par_vals)]
-        new_assignments[pid] <- best_pos
+        new_assignments[i] <- best_pos
       }
     } else if (multi_pos == "primary") {
-      # Always use primary position (via resolve_seed_pos so DH-only batters
-      # in no-DH leagues fall back to an active batter slot).
-      primary_pos <- vapply(
-        projections$POS_ELIGIBILITY,
-        resolve_seed_pos,
-        character(1L),
-        active_batter_pos = active_batter_pos,
-        roster_slots = config$roster_slots,
-        USE.NAMES = FALSE
-      )
-      new_assignments <- stats::setNames(primary_pos, projections$PLAYER_ID)
-    } else if (multi_pos == "custom") {
-      # Use caller-supplied position_assignments unchanged
-      new_assignments <- if (!is.null(position_assignments)) {
-        position_assignments
-      } else {
-        current_assignments
-      }
+      new_assignments <- seed_assignments
     }
+    # multi_pos = "custom": keep the caller's assignments unchanged
 
     # -----------------------------------------------------------------------
     # H. Convergence check
@@ -965,7 +946,7 @@ replacement_level <- function(
     # Flatten repl_stats to numeric vector for delta computation
     new_repl_stats_vec <- unlist(
       repl_stats_df[,
-        intersect(c(cats_upper, "IP", "AB"), names(repl_stats_df)),
+        intersect(c(cats_upper, aux_cols_all), names(repl_stats_df)),
         drop = FALSE
       ],
       use.names = FALSE
@@ -975,7 +956,7 @@ replacement_level <- function(
     assignments_converged <- !is.null(old_assignments) &&
       length(new_assignments) == length(old_assignments) &&
       all(
-        new_assignments[names(old_assignments)] == old_assignments,
+        new_assignments == old_assignments,
         na.rm = TRUE
       )
 
@@ -1052,7 +1033,8 @@ replacement_level <- function(
     repl_stats_df <- .normalize_repl_stats(
       repl_stats_df,
       cats_upper,
-      active_pitcher_pos
+      active_pitcher_pos,
+      rate_cats = c(names(batter_rate_vols), names(pitcher_rate_vols))
     )
   }
 
@@ -1098,9 +1080,9 @@ replacement_level <- function(
   )
 
   result <- format_replacement_output(
-    replacement_stats = repl_stats_df,
+    replacement_stats = tibble::as_tibble(repl_stats_df),
     positional_adjustments = scarcity_premium,
-    cliff_metric = cliff_metric_df,
+    cliff_metric = tibble::as_tibble(cliff_metric_df),
     two_way_players = two_way_players,
     pool_diagnostics = pool_diagnostics,
     method = "boundary_band",
@@ -1112,6 +1094,14 @@ replacement_level <- function(
   attr(result, "config") <- config
   attr(result, "projections") <- stored_projections
   attr(result, "position_assignments") <- new_assignments
+  attr(result, "rostered") <- .rostered_rows(
+    score = composite_score,
+    positions = unname(new_assignments),
+    eligibility = projections$POS_ELIGIBILITY,
+    n_teams = config$n_teams,
+    roster_slots = config$roster_slots,
+    pitcher_slots = pitcher_slots_named
+  )
   attr(result, "converged") <- converged
   attr(result, "iterations") <- pass
   attr(result, "delta") <- delta
@@ -1130,8 +1120,8 @@ replacement_level <- function(
 #' @description
 #' Computes replacement-level stat lines from historical \$1 auction data
 #' rather than from projections.  Returns the same output schema as
-#' `replacement_level()` and is interchangeable as the `replacement_fn`
-#' argument to `dollar_values()`.
+#' `replacement_level()`, but carries no projections, so [par()], [zar()], and
+#' [pvm()] do not accept it.
 #'
 #' The algorithm: filter prices to `price <= 1`, exclude known keepers
 #' (via `is_keeper` flag when present, else statistical trimming), and
@@ -1383,7 +1373,7 @@ replacement_from_prices <- function(
     rbind,
     lapply(names(repl_rows_list), function(pos) {
       row <- repl_rows_list[[pos]]
-      df <- as.data.frame(row, stringsAsFactors = FALSE)
+      df <- as.data.frame(row, stringsAsFactors = FALSE, check.names = FALSE)
       for (cat in cats_upper) {
         if (cat %in% names(df)) df[[cat]] <- as.numeric(df[[cat]])
       }
@@ -1443,9 +1433,9 @@ replacement_from_prices <- function(
 
   # Step 7: Construct output
   result <- format_replacement_output(
-    replacement_stats = repl_stats_df,
+    replacement_stats = tibble::as_tibble(repl_stats_df),
     positional_adjustments = scarcity_premium,
-    cliff_metric = cliff_metric_df,
+    cliff_metric = tibble::as_tibble(cliff_metric_df),
     two_way_players = character(0L),
     pool_diagnostics = list(position_sd_ratio = NULL),
     method = "prices",
@@ -1574,7 +1564,8 @@ replacement_from_prices <- function(
 .normalize_repl_stats <- function(
   repl_stats_df,
   cats_upper,
-  active_pitcher_pos
+  active_pitcher_pos,
+  rate_cats
 ) {
   # Normalize counting stats to full-season baselines
   # Batters: 600 PA (550 AB when PA unavailable); SP: 200 IP; RP: 70 IP
@@ -1592,7 +1583,7 @@ replacement_from_prices <- function(
       scale <- 200 / repl_stats_df$IP[i]
       for (cat in intersect(cats_upper, names(repl_stats_df))) {
         # Don't scale rate stats
-        if (!cat %in% c("ERA", "WHIP", "AVG", "OBP", "SLG", "OPS")) {
+        if (!cat %in% rate_cats) {
           repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
         }
       }
@@ -1604,7 +1595,7 @@ replacement_from_prices <- function(
     ) {
       scale <- 70 / repl_stats_df$IP[i]
       for (cat in intersect(cats_upper, names(repl_stats_df))) {
-        if (!cat %in% c("ERA", "WHIP", "AVG", "OBP", "SLG", "OPS")) {
+        if (!cat %in% rate_cats) {
           repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
         }
       }
@@ -1618,7 +1609,7 @@ replacement_from_prices <- function(
       ) {
         scale <- 550 / repl_stats_df$AB[i]
         for (cat in intersect(cats_upper, names(repl_stats_df))) {
-          if (!cat %in% c("ERA", "WHIP", "AVG", "OBP", "SLG", "OPS")) {
+          if (!cat %in% rate_cats) {
             repl_stats_df[[cat]][i] <- repl_stats_df[[cat]][i] * scale
           }
         }
@@ -1637,68 +1628,38 @@ replacement_from_prices <- function(
   pitcher_cats_upper,
   role
 ) {
-  # Two-way players: those with PAR > 0 in both batter and pitcher roles
-  has_batter_elig <- !is.na(current_assignments)
-  has_pitcher_elig <- !is.na(role) & role %in% c("SP", "RP")
+  # Two-way players: those with PAR > 0 in both batter and pitcher roles. They
+  # appear either as one batter row plus one pitcher row with the same ID, or as
+  # a single row with both kinds of eligibility (e.g. "OF|SP").
+  side_par <- function(i, pos, cats) {
+    repl_row <- repl_stats_df[repl_stats_df$position %in% pos, , drop = FALSE]
+    if (nrow(repl_row) == 0L) {
+      return(0)
+    }
+    compute_par_at_pos(projections[i, , drop = FALSE], repl_row, cats)
+  }
 
-  # A two-way player must have both batter and pitcher eligibility
+  ids <- as.character(projections$PLAYER_ID)
+  elig <- strsplit(projections$POS_ELIGIBILITY, "|", fixed = TRUE)
+  has_bat <- vapply(elig, function(p) any(!p %in% PITCHER_POSITIONS), logical(1L))
+  has_pit <- !is.na(role) & role %in% c("SP", "RP")
+
   two_way_ids <- character(0L)
-
-  for (i in seq_len(nrow(projections))) {
-    pid <- projections$PLAYER_ID[i]
-    pos_elig <- projections$POS_ELIGIBILITY[i]
-    pos_parts <- strsplit(pos_elig, "\\|")[[1]]
-
-    has_hit <- any(!pos_parts %in% c("SP", "RP", "P"))
-    has_pit <- any(pos_parts %in% c("SP", "RP", "P"))
-
-    if (!has_hit || !has_pit) {
-      next
+  for (pid in intersect(ids[has_bat], ids[has_pit])) {
+    pit <- which(ids == pid & has_pit)[1L]
+    bat <- which(ids == pid & has_bat)
+    bat <- c(setdiff(bat, pit), bat)[1L] # prefer a separate batter row
+    bat_pos <- if (bat == pit) {
+      # a single row is assigned its pitching role; bat at the first listed slot
+      intersect(elig[[bat]], setdiff(repl_stats_df$position, PITCHER_POSITIONS))[1L]
+    } else {
+      current_assignments[[bat]]
     }
 
-    # Compute PAR as batter
-    assigned_pos <- current_assignments[pid]
-    if (is.null(assigned_pos) || is.na(assigned_pos)) {
-      next
-    }
-
-    repl_row_hit <- repl_stats_df[
-      repl_stats_df$position == assigned_pos,
-      ,
-      drop = FALSE
-    ]
-    if (nrow(repl_row_hit) == 0L) {
-      next
-    }
-
-    par_hit <- compute_par_at_pos(
-      projections[i, , drop = FALSE],
-      repl_row_hit,
-      batting_cats_upper
-    )
-
-    # Compute PAR as pitcher
-    pitcher_role <- role[i]
-    if (is.na(pitcher_role)) {
-      next
-    }
-
-    repl_row_pit <- repl_stats_df[
-      repl_stats_df$position == pitcher_role,
-      ,
-      drop = FALSE
-    ]
-    if (nrow(repl_row_pit) == 0L) {
-      next
-    }
-
-    par_pit <- compute_par_at_pos(
-      projections[i, , drop = FALSE],
-      repl_row_pit,
-      pitcher_cats_upper
-    )
-
-    if (par_hit > 0 && par_pit > 0) {
+    if (
+      isTRUE(side_par(bat, bat_pos, batting_cats_upper) > 0) &&
+        isTRUE(side_par(pit, role[pit], pitcher_cats_upper) > 0)
+    ) {
       two_way_ids <- c(two_way_ids, pid)
     }
   }
@@ -1726,10 +1687,7 @@ replacement_from_prices <- function(
     if (is_pitcher_pos) {
       pos_mask <- grepl(PITCHER_ELIG_REGEX, projections$POS_ELIGIBILITY)
     } else {
-      player_ids_at_pos <- names(current_assignments)[
-        current_assignments == pos
-      ]
-      pos_mask <- projections$PLAYER_ID %in% player_ids_at_pos
+      pos_mask <- current_assignments %in% pos
     }
 
     pos_df <- projections[pos_mask, , drop = FALSE]
