@@ -77,9 +77,10 @@ Z-Scores Above Replacement
 }
 \section{Sign convention}{
 
-ERA, WHIP, and all \code{\link[=inverse_categories]{inverse_categories()}} are negated (inherited via
-\code{\link[=zaa]{zaa()}}): a positive z-score means a positive standings contribution. Column
-names do not encode direction; consumers must respect this convention.
+Lower-is-better categories, rate or counting, are negated as in \code{\link[=zaa]{zaa()}}: the
+config's \code{inverse_categories} when declared, else \code{\link[=inverse_categories]{inverse_categories()}}. A
+positive value always means a positive standings contribution. Column names do
+not encode direction; consumers must respect this convention.
 }
 
 \section{Rate-stat volume weighting}{

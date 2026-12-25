@@ -8,12 +8,16 @@ league_history(team_season, prices = NULL)
 }
 \arguments{
 \item{team_season}{A data frame in wide format, one row per team-year, with
-columns \code{year}, \code{team_id}, and one column per scored category. Stat
-column names are normalized to uppercase at construction.}
+columns \code{year}, \code{team_id}, and one column per scored category. Column
+names are normalized to uppercase at construction and must still be unique
+afterwards. Each \code{year} and \code{team_id} pair may appear only once. Stat
+columns must be numeric; see Details for text label columns.}
 
 \item{prices}{Optional data frame of historical auction results with
 columns \code{year}, \code{player_name}, \code{price}, and optional \code{player_id},
-\code{is_keeper}, \code{player_type}.}
+\code{is_keeper}, \code{player_type}. \code{price} must be numeric. \code{player_type} must
+be \code{"batter"} or \code{"pitcher"} in any case, or \code{NA} when not recorded.
+Column names must be unique when case is ignored.}
 }
 \value{
 An S3 object of class \code{c("league_history", "list")} with
@@ -28,6 +32,17 @@ Holds only historical data. Window and exclusion choices remain as
 arguments on the consumer (\code{exclude_years}, \code{outlier_filter}, \code{years}).
 The exception is \code{prices}: no window parameter is provided, so the caller
 must pre-filter prices to the desired years (e.g., exclude 2020).
+}
+\details{
+\code{year} in both data frames is stored as integer. Factor and text years are
+read by their label, so \code{factor("2022")} becomes \code{2022L}. Missing,
+fractional and unreadable years are errors.
+
+\code{team_season} may carry text label columns, such as \code{league} in
+\link{tout_wars_team_season}. A non-numeric column is an error when it is named
+after a stat the package knows (or ends in \verb{_pts}), or when any of its values
+reads as a number. A column that is entirely logical \code{NA} counts as a numeric
+column with no data.
 }
 \examples{
 ts <- data.frame(

@@ -475,8 +475,8 @@ test_that("T-23: NA in category emits warning and still returns finite denominat
   expect_true(is.finite(result$denominators[["HR"]]))
 })
 
-# T-24: Near-zero slope -> denominator is Inf
-test_that("T-24: Near-zero slope emits warning and returns Inf denominator", {
+# T-24: Near-zero slope -> classed error (an Inf denominator is never returned)
+test_that("T-24: Near-zero slope aborts instead of returning an Inf denominator", {
   # Fixture: totals c(100, 110, 120, 130, 140) with denom_floor = 100.
   # var(totals) = 250 >> 100, so zero-variance guard does NOT fire.
   # OLS slope = 100/1000 = 0.10, which is < denom_floor = 100.
@@ -488,12 +488,13 @@ test_that("T-24: Near-zero slope emits warning and returns Inf denominator", {
   )
   h <- list(team_season = ts)
 
-  expect_warning(
-    result <- sgp_denominators(h, "HR", n_teams = 5L, exclude_years = integer(0),
-                                denom_floor = 100),
-    class = "rotostats_warning_near_zero_slope"
+  expect_error(
+    suppressWarnings(
+      sgp_denominators(h, "HR", n_teams = 5L, exclude_years = integer(0),
+                       denom_floor = 100)
+    ),
+    class = "rotostats_error_invalid_denominator"
   )
-  expect_true(is.infinite(result$denominators[["HR"]]))
 })
 
 # T-25: Inverse category (ERA) — rank-flip produces negative slope, no spurious warning

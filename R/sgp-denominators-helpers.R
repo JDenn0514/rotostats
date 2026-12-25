@@ -43,9 +43,10 @@ flat <- function() {
 #'
 #' Returns a sentinel object signalling that `sgp_denominators()` should apply
 #' linearly declining weights proportional to recency rank. Within a window of
-#' `n` years the most recent year receives weight `n/n`, one year back receives
-#' `(n-1)/n`, etc. Because all weights are normalized by their sum, only the
-#' relative ordering matters, not the absolute values.
+#' `n` years the most recent year receives weight `n/n`, the next most recent
+#' year in the window receives `(n-1)/n`, and so on down to `1/n`. Ranks count
+#' the years in the window, not calendar years, so gaps (a skipped or excluded
+#' season) do not affect the weights. Weights are normalized to sum to 1.
 #'
 #' @details
 #' `linear_decay()` does not return a callable function — it returns a sentinel
@@ -112,13 +113,39 @@ exp_decay <- function(lambda) {
 # Internal: compute a single weight value
 # ---------------------------------------------------------------------------
 
+# `window_years` is the category's full calibration window. Linear weights use
+# the year's rank within it (oldest = 1), so gaps between years cannot push a
+# weight to zero or below. Other weight functions receive calendar years ago.
 #' @noRd
-compute_weight <- function(weight_fn, years_ago, n_years) {
+compute_weight <- function(weight_fn, year, window_years) {
   if (inherits(weight_fn, "linear_decay_weight")) {
-    (n_years - years_ago) / n_years
-  } else {
-    weight_fn(years_ago)
+    return(sum(window_years <= year) / length(window_years))
   }
+  years_ago <- max(window_years) - year
+  w <- weight_fn(years_ago)
+  if (!is.numeric(w) || length(w) != 1L || !is.finite(w) || w < 0) {
+    cli::cli_abort(
+      c(
+        "{.arg weights} must return one finite, non-negative number per year.",
+        "x" = "It returned {.val {w}} for {.code years_ago = {years_ago}}."
+      ),
+      class = "rotostats_error_invalid_weights"
+    )
+  }
+  as.numeric(w)
+}
+
+# Normalize raw year weights to sum to 1.
+#' @noRd
+normalize_weights <- function(raw_weights, category) {
+  w_sum <- sum(raw_weights)
+  if (w_sum <= 0) {
+    cli::cli_abort(
+      "{.arg weights} gives zero weight to every usable year for category {.val {category}}.",
+      class = "rotostats_error_invalid_weights"
+    )
+  }
+  raw_weights / w_sum
 }
 
 # ---------------------------------------------------------------------------
