@@ -270,6 +270,14 @@ sgp <- function(
   # -------------------------------------------------------------------------
   names(projections) <- toupper(names(projections))
 
+  # Internal hook for par(): rows marked `.is_replacement` are replacement stat
+  # lines. They are scored like players, but are not part of the player pool.
+  is_replacement <- if (".IS_REPLACEMENT" %in% names(projections)) {
+    projections$.IS_REPLACEMENT
+  } else {
+    rep(FALSE, nrow(projections))
+  }
+
   # -------------------------------------------------------------------------
   # Step 1b — Validate pool_baseline
   # -------------------------------------------------------------------------
@@ -651,7 +659,7 @@ sgp <- function(
       key <- paste(f$pool_type, denom_col)
       if (is.null(pools[[key]])) {
         pools[[key]] <- .team_pool(
-          projections,
+          projections[!is_replacement, , drop = FALSE],
           denom_col,
           if (identical(f$pool_type, "pitcher")) pool_size_p else pool_size_b,
           league_config$n_teams,
@@ -679,7 +687,7 @@ sgp <- function(
 
   # Side classification per row: "batter", "pitcher", "two_way", or NA.
   # Used to NA-fill cross-side sgp cells. Rows with NA classification (e.g.,
-  # synthesized replacement rows that lack player_type / pos_eligibility) are
+  # par()'s replacement rows, which lack player_type / pos_eligibility) are
   # skipped by the cross-side mask so their SGP values are preserved.
   row_side <- .player_side(projections)
 
@@ -746,7 +754,7 @@ sgp <- function(
     cat_side <- .cat_side(cat)
     off_side <- !is.na(cat_side) & !is.na(row_side) &
       row_side != "two_way" & row_side != cat_side
-    warn_rows <- zero_denom & !off_side
+    warn_rows <- zero_denom & !off_side & !is_replacement
 
     if (any(warn_rows) && !denom_col %in% warned_denom_cols) {
       zero_names <- if ("NAME" %in% names(projections)) {
@@ -846,8 +854,7 @@ sgp <- function(
 #
 # `side` ("batter" or "pitcher") limits the pool to rows scored on that side,
 # "two_way" rows included. Rows of unknown side are used only when no row is
-# known to be on `side`; par()'s replacement rows are such rows, and must not
-# shift the pool that players are measured against.
+# known to be on `side`. sgp() leaves par()'s replacement rows out beforehand.
 #
 # Returns: list(players, team_slots, team_share, denom_total); denom_total is
 # per team.
