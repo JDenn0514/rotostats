@@ -6,6 +6,9 @@
 # Internal helpers (not exported):
 #   .pop_sd()          — population SD (denominator n)
 #   .warn_missing_stats() — one warning for all scored stats with gaps
+#   .count_scored()    — categories a group of players contributes to
+#   .manual_multiplier() — per-row multiplier from `category_weight`
+#   .auto_multiplier() — per-row multiplier from `weight_method`
 
 # ---------------------------------------------------------------------------
 # Internal helpers
@@ -47,6 +50,72 @@
     class = "rotostats_warning_missing_stat",
     call = call
   )
+}
+
+# Number of `categories` in which at least one row of `stats` has a non-zero
+# value. Pass only the categories the rows' own side scores.
+#' @noRd
+.count_scored <- function(stats, categories) {
+  sum(vapply(
+    categories,
+    function(cat) {
+      x <- .column_ci(stats, cat)
+      any(is.finite(x) & x != 0)
+    },
+    logical(1L)
+  ))
+}
+
+# Multiplier of each row under a manual `category_weight`; 1 where no name
+# applies. A position name works whichever pool the z-scores came from. The
+# label of a shared pool ("ALL_PITCHERS") covers its remaining rows.
+#' @noRd
+.manual_multiplier <- function(category_weight, positions, pool_labels, call) {
+  known <- unique(c(positions, pool_labels))
+  known <- known[!is.na(known)]
+  unmatched <- setdiff(names(category_weight), known)
+  if (length(unmatched) > 0L) {
+    cli::cli_warn(
+      c(
+        "{.arg category_weight} name{?s} {.val {unmatched}} match{?es/} no player, so {?its/their} weight{?s} {?is/are} not used.",
+        "i" = "Labels in this player pool: {.val {known}}."
+      ),
+      class = "rotostats_warning_unmatched_category_weight",
+      call = call
+    )
+  }
+  i <- match(positions, names(category_weight))
+  by_pool <- is.na(i)
+  i[by_pool] <- match(pool_labels[by_pool], names(category_weight))
+  ifelse(is.na(i), 1, unname(category_weight)[i])
+}
+
+# Multiplier of each row under `weight_method` "linear" or "sqrt": categories
+# its pool contributes to, over categories batters contribute to. Each side is
+# counted on its own categories only.
+#' @noRd
+.auto_multiplier <- function(
+  weight_method,
+  stats,
+  pool_labels,
+  is_pitcher,
+  batting_categories,
+  pitcher_categories
+) {
+  out <- rep(1, nrow(stats))
+  n_batter <- if (all(is_pitcher)) {
+    length(batting_categories)
+  } else {
+    .count_scored(stats[!is_pitcher, , drop = FALSE], batting_categories)
+  }
+  if (n_batter == 0L) {
+    return(out)
+  }
+  for (rows in split(seq_along(pool_labels), pool_labels)) {
+    side <- if (is_pitcher[rows[1L]]) pitcher_categories else batting_categories
+    out[rows] <- .count_scored(stats[rows, , drop = FALSE], side) / n_batter
+  }
+  if (weight_method == "sqrt") sqrt(out) else out
 }
 
 # ---------------------------------------------------------------------------
@@ -108,18 +177,28 @@
 #' @param batter_pool Character. One of `"positional"` (default) or
 #'   `"combined"`. Controls whether batter z-scores are computed within each
 #'   position (`"positional"`) or across all batters together (`"combined"`).
-#' @param category_weight Named numeric vector mapping position pool labels
-#'   (e.g., `c(SP = 0.8, RP = 0.8)`) to manual multipliers applied to
-#'   `total_zaa`. Overrides `weight_method` when supplied.
+#' @param category_weight Named numeric vector of manual multipliers for
+#'   `total_zaa`, named by position (e.g., `c(SP = 0.8, RP = 0.8)`). Positions
+#'   are those in the output's `position` column and work under every
+#'   `pitcher_pool` and `batter_pool`. A label from `attr(result,
+#'   "pool_labels")`, such as `"ALL_PITCHERS"`, covers the players in that pool
+#'   whose position is not named. Everyone else keeps a multiplier of 1, and a
+#'   name that matches no player gives a
+#'   `rotostats_warning_unmatched_category_weight` warning. Overrides
+#'   `weight_method` when supplied.
 #' @param weight_method Character. One of `"none"` (default), `"linear"`, or
-#'   `"sqrt"`. Auto-computes category-count normalization for `total_zaa`.
+#'   `"sqrt"`. Auto-computes category-count normalization for `total_zaa`:
+#'   `"linear"` multiplies it by the number of categories the player's pool
+#'   contributes to, divided by the number batters contribute to; `"sqrt"` uses
+#'   the square root of that ratio. Each side is counted on its own scored
+#'   categories, leaving out any that are 0 or missing for the whole pool.
 #'   Ignored when `category_weight` is supplied.
 #' @param ... Reserved for future use.
 #'
 #' @return A tibble in the shared layout described in [valuation_output]:
 #'   `zaa_<CAT>` per scored category, then `total_zaa`. Each side is normalized
 #'   only against its own pool, so categories of the other side are `NA`, and
-#'   `total_zaa` skips `NA`s. Two further attributes are set:
+#'   `total_zaa` skips `NA`s. Further attributes:
 #'   \describe{
 #'     \item{`attr(result, "pool_labels")`}{Per-row pool used for the z-scores.}
 #'     \item{`attr(result, "distribution")`}{List keyed by side
@@ -134,6 +213,9 @@
 #'       `batter_pool = "positional"`; flat (category-keyed) when
 #'       `batter_pool = "combined"`. Pitchers: nested when
 #'       `pitcher_pool = "split"`, flat otherwise.}
+#'     \item{`attr(result, "multiplier")`}{Per-row multiplier applied to
+#'       `total_zaa`. Set only when `category_weight` or `weight_method` is
+#'       used. The `zaa_<CAT>` columns are never scaled.}
 #'   }
 #'
 #' @section Sign convention:
@@ -511,24 +593,9 @@ zaa <- function(
       pitcher_pool == "combined" &&
       is.null(category_weight)
   ) {
-    pitcher_row_idx <- which(is_pitcher)
-    if (length(pitcher_row_idx) > 0L) {
-      n_pitcher_cats <- sum(
-        vapply(
-          categories,
-          function(cat) {
-            col <- upper_col_map[toupper(cat)]
-            any(
-              !is.na(working_stats[[col]][pitcher_row_idx]) &
-                working_stats[[col]][pitcher_row_idx] != 0
-            )
-          },
-          logical(1)
-        )
-      )
-    } else {
-      n_pitcher_cats <- 0L
-    }
+    n_pitcher_cats <- .count_scored(
+      working_stats[is_pitcher, , drop = FALSE], pitcher_categories
+    )
     cli::cli_warn(
       c(
         "!" = paste0(
@@ -745,113 +812,20 @@ zaa <- function(
   # Step 4 — Apply weight_method or category_weight to total_zaa
   # ---------------------------------------------------------------------------
 
-  # n_batter_cats: count of categories scored by batters (non-NA, non-zero)
-  batter_rows <- which(is_batter)
-
-  if (length(batter_rows) > 0L) {
-    n_batter_cats <- sum(
-      vapply(
-        categories,
-        function(cat) {
-          col <- upper_col_map[toupper(cat)]
-          any(
-            !is.na(working_stats[[col]][batter_rows]) &
-              working_stats[[col]][batter_rows] != 0
-          )
-        },
-        logical(1)
-      )
+  # NULL without weights. zar() applies the same multiplier to total_zar.
+  multiplier <- if (!is.null(category_weight)) {
+    .manual_multiplier(
+      category_weight, row_pools, pool_labels, rlang::caller_env()
     )
-  } else {
-    # No batters in pool: use total category count as baseline
-    n_batter_cats <- length(categories)
-  }
-
-  if (!is.null(category_weight)) {
-    # Step 4b — Apply manual category_weight (overrides weight_method)
-    for (pos_label in names(category_weight)) {
-      pos_rows <- which(pool_labels == pos_label)
-      if (length(pos_rows) == 0L) {
-        next
-      }
-      total_zaa[pos_rows] <- rowSums(
-        zaa_matrix[pos_rows, , drop = FALSE],
-        na.rm = TRUE
-      ) *
-        category_weight[[pos_label]]
-    }
-    # For pool groups NOT covered by category_weight, fall back to weight_method
-    covered <- pool_labels %in% names(category_weight)
-    if (weight_method != "none" && any(!covered)) {
-      for (pool_lbl in unique(pool_labels[!covered])) {
-        pos_rows <- which(pool_labels == pool_lbl)
-        if (length(pos_rows) == 0L) {
-          next
-        }
-        n_pos_cats <- sum(
-          vapply(
-            categories,
-            function(cat) {
-              col <- upper_col_map[toupper(cat)]
-              any(
-                !is.na(working_stats[[col]][pos_rows]) &
-                  working_stats[[col]][pos_rows] != 0
-              )
-            },
-            logical(1)
-          )
-        )
-        multiplier <- switch(
-          weight_method,
-          "none" = 1,
-          "linear" = if (n_batter_cats > 0) n_pos_cats / n_batter_cats else 1,
-          "sqrt" = if (n_batter_cats > 0) {
-            sqrt(n_pos_cats / n_batter_cats)
-          } else {
-            1
-          }
-        )
-        total_zaa[pos_rows] <- rowSums(
-          zaa_matrix[pos_rows, , drop = FALSE],
-          na.rm = TRUE
-        ) *
-          multiplier
-      }
-    }
   } else if (weight_method != "none") {
-    # Step 4a — Auto-computed multipliers per pool group
-    for (pool_lbl in unique_pools) {
-      pos_rows <- which(pool_labels == pool_lbl)
-      if (length(pos_rows) == 0L) {
-        next
-      }
-      n_pos_cats <- sum(
-        vapply(
-          categories,
-          function(cat) {
-            col <- upper_col_map[toupper(cat)]
-            any(
-              !is.na(working_stats[[col]][pos_rows]) &
-                working_stats[[col]][pos_rows] != 0
-            )
-          },
-          logical(1)
-        )
-      )
-      multiplier <- switch(
-        weight_method,
-        "none" = 1,
-        "linear" = if (n_batter_cats > 0) n_pos_cats / n_batter_cats else 1,
-        "sqrt" = if (n_batter_cats > 0) sqrt(n_pos_cats / n_batter_cats) else 1
-      )
-      total_zaa[pos_rows] <- rowSums(
-        zaa_matrix[pos_rows, , drop = FALSE],
-        na.rm = TRUE
-      ) *
-        multiplier
-    }
+    .auto_multiplier(
+      weight_method, working_stats, pool_labels, is_pitcher,
+      batting_categories, pitcher_categories
+    )
   }
-  # weight_method == "none" and category_weight NULL: total_zaa is already rowSums
+  if (!is.null(multiplier)) {
+    total_zaa <- total_zaa * multiplier
+  }
 
   # ---------------------------------------------------------------------------
   # Step 5 — Output construction
@@ -875,6 +849,7 @@ zaa <- function(
   # or positional labels under positional/split pools) used for the
   # within-pool z-score computation.
   attr(result, "pool_labels") <- pool_labels
+  attr(result, "multiplier") <- multiplier
 
   result
 }

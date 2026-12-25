@@ -35,14 +35,13 @@ or \code{"combined"}. Forwarded unchanged to the internal \code{\link[=zaa]{zaa(
 Controls whether batter z-scores are computed within each position or
 across all batters together.}
 
-\item{category_weight}{Named numeric vector or \code{NULL} (default).
-Forwarded unchanged to the internal \code{\link[=zaa]{zaa()}} call. Manual multipliers
-applied to \code{total_zaa} (and therefore \code{total_zar}) per position
-pool label.}
+\item{category_weight}{Named numeric vector of manual multipliers for
+\code{total_zar} (and \code{total_zaa}), named by position, e.g.
+\code{c(SP = 0.8, RP = 0.8)}, or \code{NULL} (default). See \code{\link[=zaa]{zaa()}}.}
 
 \item{weight_method}{Character scalar. One of \code{"none"} (default),
-\code{"linear"}, or \code{"sqrt"}. Forwarded unchanged to the internal
-\code{\link[=zaa]{zaa()}} call. Auto-computes category-count normalization. Ignored when
+\code{"linear"}, or \code{"sqrt"}. Scales \code{total_zar} (and
+\code{total_zaa}) by category count, as described in \code{\link[=zaa]{zaa()}}. Ignored when
 \code{category_weight} is supplied.}
 
 \item{...}{Reserved for future use. Forwarded to the internal \code{\link[=zaa]{zaa()}} call.}
@@ -51,7 +50,9 @@ pool label.}
 A tibble in the shared layout described in \link{valuation_output}:
 \verb{zar_<CAT>} per scored category, then \code{total_zar}. With
 \code{include_raw = TRUE} the \code{\link[=zaa]{zaa()}} values precede them. Categories of the
-other side are \code{NA}, and \code{total_zar} skips \code{NA}s.
+other side are \code{NA}, and \code{total_zar} skips \code{NA}s. With \code{category_weight} or
+\code{weight_method}, \code{total_zar} is the sum of the \verb{zar_<CAT>} columns times the
+player's multiplier; the \verb{zar_<CAT>} columns themselves are not scaled.
 }
 \description{
 Computes per-player, per-category z-scores above the replacement level by
