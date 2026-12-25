@@ -41,6 +41,10 @@ Pitcher rows require \code{IP}; batter rows require \code{AB} when \code{AVG}, \
 entry (no message emitted).  \code{pos_eligibility} is pipe-delimited
 (\code{"C"}, \code{"1B|3B"}, \code{"SP|RP"}); commas and slashes are converted to pipes.
 The first entry is the primary position.
+\code{league} must be \code{"AL"} or \code{"NL"}.  Rows with no league (\code{NA} or blank),
+such as free agents and minor leaguers from
+\code{get_projections(mlb_only = FALSE)}, are dropped with a
+\code{rotostats_warning_missing_league} warning, for every \code{league_type}.
 Optional \code{player_type} column (\code{"batter"} / \code{"pitcher"}, any letter case)
 sets the side of a row; without it, rows eligible at SP, RP or P are
 pitchers.  A batter row ignores its pitching eligibility and a pitcher row
@@ -101,8 +105,12 @@ Controls catcher-specific scarcity-premium override.}
 no \code{role} column is present (default \code{100}).}
 
 \item{normalize_to_season}{Logical.  If \code{TRUE}, normalize counting stats
-to full-season baselines (batters 600 PA / 550 AB, SP 200 IP, RP 70 IP).
-Default \code{FALSE}.}
+and playing time to full-season baselines (batters 600 PA, or 550 AB when
+\code{projections} has no \code{PA}; SP 200 IP; RP 70 IP).  All counting stats and
+volume columns on a line are scaled by the same factor; rate stats do not
+change.  Batters need an \code{AB} or \code{PA} column.  Only \code{replacement_stats} is
+normalized, not the projections, so the result can't be used with \code{\link[=zaa]{zaa()}},
+\code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}} or \code{\link[=par]{par()}}.  Default \code{FALSE}.}
 
 \item{band_width}{Integer or \code{NULL}.  Band half-width K.  Overrides
 \code{replacement_params$band_width_K} when non-NULL.}
@@ -168,7 +176,8 @@ premiums by position, or \code{NULL} on pass 1 when
 \item{\code{two_way_players}}{Character vector of \code{player_id}s with PAR > 0
 in both batter and pitcher roles.}
 \item{\code{pool_diagnostics}}{List with \code{position_sd_ratio}: named numeric
-vector of within-position SD / global SD per scored category.}
+vector of within-position SD / global SD per scored category.  SP and
+RP each use the pitchers in that role.}
 \item{\code{method}}{\code{"boundary_band"}.}
 \item{\code{params}}{Named list — convergence info, band/cliff settings,
 iteration count, stat_units.}
@@ -199,6 +208,17 @@ genuine talent gaps.  An internal iteration loop (controlled by
 \code{max_iter} and \code{tol}) resolves the circularity between player ranking and
 replacement level when \code{sort_by = "sgp"} or \code{multi_pos = "highest_par"}.
 }
+\section{Missing stats}{
+
+A replacement line is the average of the players around the roster boundary
+(the band).  A player whose value is missing (\code{NA}, \code{NaN} or infinite) is left
+out of that stat only, and a rate stat is weighted by the playing time of the
+players who have the rate.  When nobody in the band has a value, the line is
+\code{NA}.  One \code{rotostats_warning_missing_stat} warning lists the affected stats
+and positions.  Use 0, not \code{NA}, for a counting stat the player is projected
+not to earn, such as a starter's saves.
+}
+
 \examples{
 \dontrun{
 cfg <- league_config(
