@@ -14,7 +14,7 @@ five-field lists as documented in Details.
 \description{
 Returns the named list of blended-pool formula descriptors consumed by
 \code{\link[=sgp]{sgp()}} for linear rate stats. Each entry describes how to turn a player's
-per-IP (or per-AB) rate into a poolable numerator, how to blend the player
+per-IP, per-AB or per-PA rate into a poolable numerator, how to blend the player
 into the team pool, and which direction (higher-is-better vs lower-is-
 better) the resulting SGP takes.
 }
@@ -28,7 +28,7 @@ denominator (e.g., \code{"IP"} for pitcher rate stats, \code{"AB"} for AVG).}
 \item{\code{scale}}{Numeric scalar. Multiplicative factor applied when
 recomposing the blended rate from the summed numerator and summed
 denominator. For ERA and the per-9 stats the scale is \code{9}; for WHIP,
-AVG, FIP, xFIP, SIERA, and xERA the scale is \code{1}.}
+AVG, FIP, xFIP, SIERA, xERA, wOBA, and BABIP the scale is \code{1}.}
 \item{\code{numerator_fn}}{Function \verb{function(rate, denom) -> numeric}.
 Turns a player's rate and playing-time values into the poolable
 numerator (e.g., \code{ER = ERA * IP / 9}).}
@@ -42,6 +42,15 @@ order in the blended-pool SGP formula.}
 by descending AB or the entry's \code{denominator_col}). The pool holds only
 players on that side.}
 }
+
+\code{source_col} is optional: the projection column to read when it is not named
+after the category (e.g., \code{"K\%"} for \verb{K\%_BATTER}). OPS has \code{components}, one
+entry each for OBP and SLG, and \code{combine} in place of the first three fields.
+Column names are matched in any letter case.
+
+wOBA is weighted by PA and BABIP by AB, as in \code{\link[=rate_stat_denominators]{rate_stat_denominators()}}.
+Both are close to, but not exactly, the stat's own denominator. The built-in
+entries for both are for batters.
 
 Pass a list of the same shape as \code{rate_stat_formulas} to \code{\link[=sgp]{sgp()}} to
 \strong{fully replace} the default registry (for instance to add a custom

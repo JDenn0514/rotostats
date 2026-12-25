@@ -30,10 +30,10 @@
 #' With `rate_conversion = "blended_pool"` and
 #' `pool_baseline = "projection_pool"` (the defaults), rate-stat SGP is
 #' computed via the *blended-pool* marginal-contribution formula. Supported
-#' linear rate stats are defined by the formula registry exposed via
-#' [rate_stat_formulas()]: ERA, WHIP, AVG, FIP, xFIP, SIERA, xERA, K/9,
-#' BB/9, and HR/9 are built in, and users can supply a custom registry via
-#' the `rate_stat_formulas` argument (see below).
+#' rate stats are defined by the formula registry exposed via
+#' [rate_stat_formulas()], and users can supply a custom registry via the
+#' `rate_stat_formulas` argument (see below). A scored rate stat with no
+#' registry entry is an error; it is never divided like a counting stat.
 #'
 #' Pool constants are derived once from the top-`pool_size_p` pitchers (for
 #' entries with `pool_type = "pitcher"`) or top-`pool_size_b` batters (for
@@ -61,8 +61,15 @@
 #'
 #' `baseline_c` is the weighted mean of `league_history$team_season[[c]]`
 #' using `team_season[[f$denominator_col]]` as weights, computed from the
-#' most recent non-excluded year. A `cli_inform()` message names the year
-#' used. The direction flag encodes whether higher or lower rate values
+#' most recent year in `league_history` that `denominators` did not exclude
+#' (the `exclude_years` argument of [sgp_denominators()], 2020 by default). A
+#' `cli_inform()` message names the year used.
+#'
+#' For stats scored on both sides, such as `K%_BATTER` and `K%_PITCHER`, the
+#' history column named after the category is used when present, otherwise the
+#' bare column (`K%`). Scoring both sides needs both side-specific columns.
+#'
+#' The direction flag encodes whether higher or lower rate values
 #' help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 #' `"inverse"`; AVG and K/9 are `"standard"`).
 #'
@@ -411,25 +418,9 @@ sgp <- function(
     .classify_category_side(cat)
   }
 
-  # Detect rate stats as those scored categories that have a registry entry.
-  # (Counting stats are the complement.) Known non-linear rate stats (OPS,
-  # wOBA, etc.) that aren't in the registry fall through to the counting
-  # branch and divide by their denominator directly — not ideal, but
-  # outside the scope of this plan; non-linear rate-stat support is a
-  # separate follow-up.
+  # Rate stats are the scored categories with a registry entry; the rest are
+  # counting stats.
   registry_names <- names(effective_registry)
-  linear_rate_set <- c(
-    "ERA",
-    "WHIP",
-    "AVG",
-    "FIP",
-    "XFIP",
-    "SIERA",
-    "XERA",
-    "K/9",
-    "BB/9",
-    "HR/9"
-  )
   rate_cats <- intersect(scored_cats, registry_names)
   count_cats <- setdiff(scored_cats, rate_cats)
 
@@ -443,24 +434,67 @@ sgp <- function(
     }
   }
 
-  # A scored category that *looks* like a linear rate stat (appears in the
-  # canonical list above) but is missing from the effective registry means
-  # the user supplied an override that dropped it. Abort so they either
-  # restore the entry or remove the category.
-  scored_linear_like <- intersect(scored_cats, linear_rate_set)
-  unknown_rate_stats <- setdiff(scored_linear_like, rate_cats)
+  # A rate stat without a registry entry must not be divided like a counting
+  # stat, whether the package has no formula for it or an override dropped it.
+  unknown_rate_stats <- count_cats[.is_known_rate_stat(count_cats)]
   if (length(unknown_rate_stats) > 0L) {
+    two_sided <- grep("^(K|BB|SO)%$", unknown_rate_stats, value = TRUE)
     cli::cli_abort(
       c(
         "Scored rate stat(s) {.val {unknown_rate_stats}} have no entry in the effective {.arg rate_stat_formulas} registry.",
-        "i" = "Add entries for the missing rate stat(s), drop them from {.code config$categories}, or pass {.arg rate_stat_formulas = NULL} to use the package default."
+        "i" = "Add entries for the missing rate stat(s), drop them from {.code config$categories}, or pass {.arg rate_stat_formulas = NULL} to use the package default.",
+        if (length(two_sided) > 0L) {
+          c("i" = "Batters and pitchers are scored separately: use {.val {paste0(two_sided, '_BATTER')}} or {.val {paste0(two_sided, '_PITCHER')}}.")
+        }
       ),
       class = "rotostats_error_unknown_rate_stat_formula"
     )
   }
 
+  # A formula written for one side cannot score the other (e.g. BABIP allowed).
+  for (cat in rate_cats) {
+    formula_side <- .cat_side(cat)
+    config_side <- c(
+      batter = cat %in% league_config$batting_categories,
+      pitcher = cat %in% league_config$pitcher_categories
+    )
+    if (any(config_side) && !config_side[[formula_side]]) {
+      cli::cli_abort(
+        c(
+          "{.val {cat}} is scored as a {names(which(config_side))} category, but its rate-stat formula is for {formula_side}s.",
+          "i" = "Move it to the other side of {.arg league_config}, or supply an entry with the right {.field pool_type} in {.arg rate_stat_formulas}."
+        ),
+        class = "rotostats_error_unknown_rate_stat_formula"
+      )
+    }
+  }
+
   # -------------------------------------------------------------------------
-  # Step 8 — Detect and warn about missing scored category columns
+  # Step 8 — Derive SVHD as SV + HLD (or HD) when projections lack it
+  # -------------------------------------------------------------------------
+  hld_col <- intersect(c("HLD", "HD"), names(projections))
+  if (
+    "SVHD" %in% scored_cats &&
+      !"SVHD" %in% names(projections) &&
+      "SV" %in% names(projections) &&
+      length(hld_col) > 0L
+  ) {
+    hld_col <- hld_col[[1L]]
+    projections$SVHD <- projections$SV + projections[[hld_col]]
+    rlang::inform(
+      paste0(
+        "SVHD derived as SV + ",
+        hld_col,
+        ". ",
+        "Verify that this definition matches your league's hold rules."
+      ),
+      .frequency = "once",
+      .frequency_id = "sgp_svhd_derivation"
+    )
+  }
+
+  # -------------------------------------------------------------------------
+  # Step 9 — Detect and warn about missing scored category columns
   # -------------------------------------------------------------------------
   missing_cats <- character(0L)
   for (cat in scored_cats) {
@@ -486,40 +520,6 @@ sgp <- function(
   }
 
   # -------------------------------------------------------------------------
-  # Step 9 — Handle SVHD
-  # -------------------------------------------------------------------------
-  if ("SVHD" %in% scored_cats && !"SVHD" %in% missing_cats) {
-    # Already present — no action needed.
-    NULL
-  } else if ("SVHD" %in% scored_cats && "SVHD" %in% missing_cats) {
-    # Try to derive from SV + HLD (or HD)
-    hld_col <- if ("HLD" %in% names(projections)) {
-      "HLD"
-    } else if ("HD" %in% names(projections)) {
-      "HD"
-    } else {
-      NULL
-    }
-    if ("SV" %in% names(projections) && !is.null(hld_col)) {
-      projections$SVHD <- projections$SV + projections[[hld_col]]
-      rlang::inform(
-        paste0(
-          "SVHD derived as SV + ",
-          hld_col,
-          ". ",
-          "Verify that this definition matches your league's hold rules."
-        ),
-        .frequency = "once",
-        .frequency_id = "sgp_svhd_derivation"
-      )
-      # Remove SVHD from missing_cats since we just derived it
-      missing_cats <- setdiff(missing_cats, "SVHD")
-    }
-    # If still missing after derivation attempt, missing_cats retains "SVHD"
-    # and the NA fill in later steps applies.
-  }
-
-  # -------------------------------------------------------------------------
   # Step 10 — Compute baseline year and pool-weighted averages
   # -------------------------------------------------------------------------
 
@@ -527,11 +527,36 @@ sgp <- function(
   # Rate stats in missing_cats are skipped — their SGP columns are NA-filled.
   # Multi-component entries (e.g., OPS) derive their baselines from the
   # projection pool rather than league_history, so they are skipped here.
-  for (cat in setdiff(rate_cats, missing_cats)) {
-    f <- effective_registry[[cat]]
-    if (!is.null(f$components)) next
-    src_col <- .resolve_source_col(effective_registry, cat)
-    needed_in_ts <- c(src_col, f$denominator_col)
+  baseline_cats <- Filter(
+    function(cat) is.null(effective_registry[[cat]]$components),
+    setdiff(rate_cats, missing_cats)
+  )
+  # History column holding each rate stat.
+  history_cols <- vapply(
+    baseline_cats,
+    function(cat) .history_rate_col(effective_registry, cat, names(ts)),
+    character(1L)
+  )
+  # One history column cannot be the baseline for both batters and pitchers.
+  for (col in unique(history_cols)) {
+    sharing <- baseline_cats[history_cols == col]
+    sides <- vapply(sharing, .cat_side, character(1L))
+    if (length(unique(sides)) > 1L) {
+      cli::cli_abort(
+        c(
+          "{.code league_history$team_season} must contain separate {.val {sharing}} columns.",
+          "x" = "A single {.val {col}} column cannot be the baseline for both batters and pitchers."
+        ),
+        class = "rotostats_error_missing_required_column"
+      )
+    }
+  }
+
+  for (cat in baseline_cats) {
+    needed_in_ts <- c(
+      history_cols[[cat]],
+      effective_registry[[cat]]$denominator_col
+    )
     ts_missing <- setdiff(needed_in_ts, names(ts))
     if (length(ts_missing) > 0L) {
       cli::cli_abort(
@@ -541,28 +566,39 @@ sgp <- function(
     }
   }
 
-  # 10a. Identify baseline_year (most recent non-excluded year — spec uses max)
-  baseline_year <- max(ts$YEAR)
+  # 10a. Identify baseline_year: the most recent year that the denominators'
+  # calibration did not exclude.
+  exclude_years <- .baseline_exclude_years(denominators)
+  usable_years <- sort(setdiff(as.integer(ts$YEAR), exclude_years))
+  if (length(usable_years) == 0L && length(baseline_cats) > 0L) {
+    cli::cli_abort(
+      c(
+        "{.code league_history$team_season} has no year to use as the rate-stat baseline.",
+        "i" = "Excluded year(s): {.val {exclude_years}}. Add another season, or change {.arg exclude_years} in {.fn sgp_denominators}."
+      ),
+      class = "rotostats_error_no_valid_years"
+    )
+  }
+  baseline_year <- utils::tail(usable_years, 1L)
 
-  cli::cli_inform(
-    "Using {.val {baseline_year}} as the baseline year for rate-stat pool averages."
-  )
+  if (length(baseline_year) > 0L) {
+    cli::cli_inform(
+      "Using {.val {baseline_year}} as the baseline year for rate-stat pool averages."
+    )
+  }
 
   # 10b. Filter ts to baseline_year
-  ts_base <- ts[ts$YEAR == baseline_year, , drop = FALSE]
+  ts_base <- ts[as.integer(ts$YEAR) %in% baseline_year, , drop = FALSE]
 
   # 10c. Compute weighted means for each scored rate stat.
   # Multi-component entries (e.g., OPS) are skipped here; their component
   # baselines always come from the projection pool, even when a component is
   # itself scored, so that sgp_OPS does not depend on the other categories.
   baselines <- list()
-  for (cat in setdiff(rate_cats, missing_cats)) {
-    f <- effective_registry[[cat]]
-    if (!is.null(f$components)) next
-    src_col <- .resolve_source_col(effective_registry, cat)
+  for (cat in baseline_cats) {
     baselines[[cat]] <- stats::weighted.mean(
-      ts_base[[src_col]],
-      ts_base[[f$denominator_col]]
+      ts_base[[history_cols[[cat]]]],
+      ts_base[[effective_registry[[cat]]$denominator_col]]
     )
   }
 
@@ -577,7 +613,7 @@ sgp <- function(
 
   # Validate that each scored rate stat's denominator column is present in
   # projections. Skipped for rate stats whose rate column is entirely absent
-  # (already handled via Step 8's missing_cats NA-fill).
+  # (already handled via Step 9's missing_cats NA-fill).
   # Multi-component entries (e.g., OPS) have no single denominator_col;
   # their component columns are validated in .compute_multicomponent_sgp().
   for (cat in setdiff(rate_cats, missing_cats)) {
@@ -774,6 +810,30 @@ sgp <- function(
     anchor = "none",
     player_type = if (!all(is.na(row_side))) row_side
   )
+}
+
+# ---------------------------------------------------------------------------
+# Baseline helpers
+# ---------------------------------------------------------------------------
+
+# Years left out when sgp_denominators() calibrated `denominators`. Objects that
+# do not record them get the sgp_denominators() default.
+#' @noRd
+.baseline_exclude_years <- function(denominators) {
+  meta <- if (is.list(denominators)) denominators$meta
+  if ("exclude_years" %in% names(meta)) {
+    meta$exclude_years
+  } else {
+    eval(formals(sgp_denominators)$exclude_years)
+  }
+}
+
+# League-history column for a rate stat. Projections hold one side per row, so
+# both sides share K%; a team-season row covers both sides, so its rates carry
+# the category's own name (K%_BATTER) when both are recorded.
+#' @noRd
+.history_rate_col <- function(registry, cat, history_cols) {
+  if (cat %in% history_cols) cat else .resolve_source_col(registry, cat)
 }
 
 # ---------------------------------------------------------------------------
