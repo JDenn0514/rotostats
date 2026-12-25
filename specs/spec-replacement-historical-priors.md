@@ -1,6 +1,7 @@
 # Feature Spec: `seed_method = "historical_priors"` in `replacement_level()`
 
 > **Status:** Draft · 2026-04-17
+> **Not built yet:** `seed_method = "historical_priors"` currently aborts with `rotostats_error_not_implemented`.
 > **Parent spec:** `specs/spec-replacement.md`
 > **Scope:** Docs-only (design spec for a future implementation run). No R code, no tests, no simulation-harness changes.
 

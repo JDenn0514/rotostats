@@ -1,6 +1,7 @@
 # Spec: `multi_pos = "all"` mode in `replacement_level()`
 
 > **Status:** Draft · 2026-04-18
+> **Not built yet:** `multi_pos = "all"` currently aborts with `rotostats_error_not_implemented`.
 > **Parent spec:** `specs/spec-replacement.md`
 > **Plan reference:** `plans/replacement-cleanup.md` §"R4 — replacement-multi-pos-all-spec"
 > **Scope:** Design doc only. No R code, no tests, no simulation-harness changes. A future

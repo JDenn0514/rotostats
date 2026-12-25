@@ -46,7 +46,7 @@ dollar values anchored to the free-agent baseline.
 
 ## Formal Definition
 
-`zar(replacement, pitcher_pool = "combined", hitter_pool = "positional", category_weight = NULL, weight_method = "none", ...)`
+`zar(replacement, include_raw = FALSE, pitcher_pool = "combined", batter_pool = "positional", category_weight = NULL, weight_method = "none", ...)`
 
 `zar()` calls `zaa()` internally. It is not a separate normalization implementation —
 it is `zaa()` plus a replacement subtraction step. All normalization logic lives in
@@ -60,12 +60,13 @@ produced by `replacement_level()`.
 
 **Step 1 — Compute within-position z-scores:**
 
-Call `zaa(replacement = replacement, pitcher_pool = pitcher_pool, hitter_pool = hitter_pool, category_weight = category_weight, weight_method = weight_method, ...)`.
+Call `zaa(replacement = replacement, pitcher_pool = pitcher_pool, batter_pool = batter_pool, category_weight = category_weight, weight_method = weight_method, ...)`.
 (Projections and config are extracted from the `replacement` object automatically — no `stats` argument is passed.)
 
 The `replacement`
-object restricts the player pool to rostered players only — fringe players below the
-replacement boundary are excluded from the within-position mean and SD computation.
+object marks the rostered players, and only they set the within-position means and SDs — fringe
+players below the replacement boundary are excluded from that computation. They still get a row,
+scored against the rostered distribution and the same replacement line.
 All `zaa()` behavior (IP/AB weighting, ERA/WHIP negation, `pitcher_pool` grouping,
 `category_weight` application) applies here without modification.
 
@@ -83,8 +84,8 @@ to subtract for each player. The replacement stat line returned by `replacement_
 is a constructed band average — it is not a real player row and does not appear in the
 `zaa()` output. Its per-category z-scores are computed by applying the per-category mean
 and SD returned by `zaa()` as output attributes to the band-average stat line directly,
-including volume weighting for rate stats (IP-weighted for ERA/WHIP, AB-weighted for AVG)
-using the band average's actual IP/AB totals. These replacement z-scores serve as the
+including volume weighting for rate stats (IP for ERA/WHIP, AB for AVG, and so on, with any
+`rate_denominators` stored on the object) using the band average's actual volume. These replacement z-scores serve as the
 category-level baseline for the subtraction in Step 3.
 
 **SP/RP replacement baseline:** SP and RP always use separate replacement baselines,
@@ -107,15 +108,24 @@ at position `pos` for category `c`, computed by applying the distribution parame
 line. Real-player z-scores appear in the `zaa()` output directly. Both are computed from
 the same distribution — derived once from the rostered player pool, never recomputed.
 
+When the rostered players have no spread in a category, the replacement line gets 0 like everyone
+else. When a position's replacement line has no value for a category, or the player has none, the
+result is `NA`.
+
 **Step 4 — Sum across all scored categories:**
 
 ```
-total_zar[i] = sum(zar[i, c] for all scored categories c)
+total_zar[i] = m[pos] * sum(zar[i, c] for all scored categories c)
 ```
+
+`m[pos]` is the multiplier `zaa()` applies to `total_zaa` (see `spec-zaa.md`, Step 4). It is the same
+for a player and for the replacement line at their position, and is 1 by default, when `total_zar`
+is the plain sum. `zar_[cat]` columns are not scaled. `NA`s, including the categories of the other
+side, are skipped.
 
 By construction, the replacement player at each position has `total_zar ≈ 0`.
 
-`total_zar` is a direct unweighted sum across all scored categories. It is meaningful
+`total_zar` is meaningful
 within a fixed league category set but is not comparable across leagues with different
 category counts: a 6x6 league's `total_zar` values will be systematically larger than
 the same players' values in a 5x5 league because an additional category contributes to
@@ -123,7 +133,7 @@ the sum. Use `total_zar` only to rank players within the same league configurati
 
 **Relationship to `par()`:**
 
-`zar()` and `par()` (via `sgp(replacement = ...)`) answer the same question — talent
+`zar()` and `par()` answer the same question — talent
 above the free-agent baseline — using different normalizing units. `par()` uses SGP
 denominators calibrated from historical league standings; `zar()` uses the
 within-position standard deviation of the player pool. Use `par()` when league history
@@ -166,7 +176,7 @@ or unreliable, `zar()` is the robust fallback.
 | SP and RP use separate replacement baselines regardless of `pitcher_pool` | Yes | Verify that `zaa[replacement_pos, c]` uses the SP replacement line for starters and the RP replacement line for relievers — even when `pitcher_pool = "combined"` |
 | The distribution is computed once from real rostered players; the replacement band-average z-score is derived by applying stored distribution parameters, not by including a synthetic row | Yes | Verify `zaa()` is called once on real players only; verify the replacement band-average stat line is scored against `zaa()` output attributes rather than passed as an input row |
 | `replacement` carries `stat_units = "raw_projected"` | Yes | Guard enforced in `zaa()`; `zar()` inherits by delegation. Violation → `rotostats_error_stat_units_mismatch`. Same pattern as `sgp()`. |
-| Pool is restricted to rostered players | Yes | Fringe players below the replacement boundary should not appear in the player distribution |
+| Pool statistics come from rostered players | Yes | Fringe players below the replacement boundary should not appear in the player distribution. They still get a row, scored against it |
 | `total_zar` is comparable only within a fixed league category set | No | Design choice — identical to SGP's `total_sgp` (see spec-sgp.md Q1-SGP-5). A 6x6 league adds one category to the sum; values are not cross-league comparable. |
 | Within-position distribution assumptions inherited from `zaa()` | Deferred | See `spec-zaa.md` — all `zaa()` assumptions apply here |
 | Categories contribute equally and independently to `total_zar` | Partially | Compute pairwise category correlations; flag high correlations (e.g., HR/RBI) as a diagnostic. Accepted simplification in z-score systems. |
@@ -180,7 +190,7 @@ zar(
   replacement,
   include_raw     = FALSE,
   pitcher_pool    = "combined",
-  hitter_pool     = "positional",
+  batter_pool     = "positional",
   category_weight = NULL,
   weight_method   = "none",
   ...
@@ -191,10 +201,10 @@ zar(
 |---|---|---|---|
 | `replacement` | replacement_level output | yes | Must carry `projections` and `config` as attributes. Produced by `replacement_level()`. Passing any other list aborts with `rotostats_error_missing_replacement_attrs`. |
 | `include_raw` | logical | no | Default `FALSE`. When `TRUE`, include `zaa_[cat]` and `total_zaa` columns (within-position z-scores before replacement subtraction) in the output. |
-| `pitcher_pool` | character | no | `"combined"` (default) \| `"split"`. Passed to the internal `zaa()` call. Controls whether SP and RP share a z-score distribution for counting stats. Does not affect replacement player identification, which is always per-role. |
-| `hitter_pool` | character | no | `"positional"` (default) \| `"combined"`. Passed to the internal `zaa()` call. `"positional"` = FVARz; `"combined"` = FanGraphs aPOS-style. |
-| `category_weight` | named numeric | no | Manual per-position multipliers (e.g., `c(SP = 0.8)`). Passed to the internal `zaa()` call. Overrides `weight_method`. |
-| `weight_method` | character | no | `"none"` (default) \| `"linear"` \| `"sqrt"`. Passed to the internal `zaa()` call. Use `"linear"` to replicate FVARz's 0.8 SP multiplier in a standard 5-hitting / 4-pitching format. |
+| `pitcher_pool` | character | no | `"combined"` (default) \| `"split"` \| `"none"`. Passed to the internal `zaa()` call. Controls whether SP and RP share a z-score distribution for counting stats. Does not affect replacement player identification, which is always per-role. |
+| `batter_pool` | character | no | `"positional"` (default) \| `"combined"`. Passed to the internal `zaa()` call. `"positional"` = FVARz; `"combined"` = FanGraphs aPOS-style. |
+| `category_weight` | named numeric | no | Manual per-position multipliers (e.g., `c(SP = 0.8)`) for `total_zar` and `total_zaa`. Passed to the internal `zaa()` call. Overrides `weight_method`. |
+| `weight_method` | character | no | `"none"` (default) \| `"linear"` \| `"sqrt"`. Scales `total_zar` and `total_zaa`. Passed to the internal `zaa()` call. Use `"linear"` to replicate FVARz's 0.8 SP multiplier in a standard 5-hitting / 4-pitching format. |
 
 **Outputs:**
 
@@ -203,9 +213,11 @@ Returns a data frame with one row per player:
 | Column | Type | Description |
 |--------|------|-------------|
 | `zaa_[cat]` | numeric | Per-category within-position z-score from internal `zaa()` call; one column per scored category. Included only when `include_raw = TRUE`. |
-| `total_zaa` | numeric | Sum of `zaa_[cat]` across all scored categories. Included only when `include_raw = TRUE`. |
+| `total_zaa` | numeric | Sum of `zaa_[cat]` across all scored categories, times the weight multiplier (1 by default). Included only when `include_raw = TRUE`. |
 | `zar_[cat]` | numeric | Per-category z-score above replacement; one column per scored category |
-| `total_zar` | numeric | Sum of `zar_[cat]` across all scored categories |
+| `total_zar` | numeric | Sum of `zar_[cat]` across all scored categories, times the weight multiplier (1 by default) |
+
+Identity columns, `rostered`, and attributes follow the shared layout in `?valuation_output`.
 
 ```
 attr(result, "units")  = "zscore"
@@ -218,31 +230,31 @@ attr(result, "anchor") = "replacement"
 
 **Default-path behavior (`missing(x)`):** TODO(user): decide default-path semantics — the spec states the default is `FALSE` but is silent on whether the default path skips a logical-type check.
 
-**Explicit-path behavior (user supplied):** Must be a logical scalar. TODO(planner): enumerate the error class fired on type violation — no explicit class is bound in the spec's Error Handling table.
+**Explicit-path behavior (user supplied):** Must be a logical scalar; otherwise aborts with `rotostats_error_invalid_parameter`.
 
 ### Parameter: `pitcher_pool`
 
 **Default-path behavior (`missing(x)`):** TODO(user): decide default-path semantics — the spec states the default is `"combined"` but is silent on whether membership validation is skipped when the parameter is omitted.
 
-**Explicit-path behavior (user supplied):** Must be one of `"combined"` or `"split"`. Passed to the internal `zaa()` call. TODO(planner): enumerate the error class fired on membership violation — no explicit class is bound in the spec's Error Handling table (delegation to `zaa()` is implied but not named).
+**Explicit-path behavior (user supplied):** Must be one of `"combined"`, `"split"`, or `"none"`. Passed to the internal `zaa()` call, which aborts with `rotostats_error_invalid_parameter` on any other value.
 
-### Parameter: `hitter_pool`
+### Parameter: `batter_pool`
 
 **Default-path behavior (`missing(x)`):** TODO(user): decide default-path semantics — the spec states the default is `"positional"` but is silent on whether membership validation is skipped when the parameter is omitted.
 
-**Explicit-path behavior (user supplied):** Must be one of `"positional"` or `"combined"`. Passed to the internal `zaa()` call. TODO(planner): enumerate the error class fired on membership violation — no explicit class is bound in the spec's Error Handling table (delegation to `zaa()` is implied but not named).
+**Explicit-path behavior (user supplied):** Must be one of `"positional"` or `"combined"`. Passed to the internal `zaa()` call, which aborts with `rotostats_error_invalid_parameter` on any other value.
 
 ### Parameter: `category_weight`
 
 **Default-path behavior (`missing(x)`):** TODO(user): decide default-path semantics — the spec states the default is `NULL` but is silent on whether type validation is skipped when the parameter is omitted.
 
-**Explicit-path behavior (user supplied):** Must be a named numeric vector (e.g., `c(SP = 0.8)`). Overrides `weight_method`. Passed to the internal `zaa()` call. TODO(planner): enumerate the error class fired on type or naming violation — no explicit class is bound in the spec's Error Handling table (delegation to `zaa()` is implied but not named).
+**Explicit-path behavior (user supplied):** Must be a named numeric vector (e.g., `c(SP = 0.8)`). Overrides `weight_method`. Passed to the internal `zaa()` call, which aborts with `rotostats_error_invalid_parameter` on anything else and gives `rotostats_warning_unmatched_category_weight` for a name that matches no player.
 
 ### Parameter: `weight_method`
 
 **Default-path behavior (`missing(x)`):** TODO(user): decide default-path semantics — the spec states the default is `"none"` but is silent on whether membership validation is skipped when the parameter is omitted.
 
-**Explicit-path behavior (user supplied):** Must be one of `"none"`, `"linear"`, or `"sqrt"`. Passed to the internal `zaa()` call. TODO(planner): enumerate the error class fired on membership violation — no explicit class is bound in the spec's Error Handling table (delegation to `zaa()` is implied but not named).
+**Explicit-path behavior (user supplied):** Must be one of `"none"`, `"linear"`, or `"sqrt"`. Passed to the internal `zaa()` call, which aborts with `rotostats_error_invalid_parameter` on any other value.
 
 ---
 
@@ -256,8 +268,7 @@ attr(result, "anchor") = "replacement"
   (planned: normalizes to a 100-baseline scale for cross-method comparison with `par()`).
 - **How consumed:** Higher `total_zar` = more standard deviation talent above the
   free-agent baseline. Players with `total_zar ≤ 0` are at or below replacement — not
-  worth rostering. Pass to `dollar_values()` with `method = "zscore"` for budget
-  allocation.
+  worth rostering. Pass to `dollar_values()` for budget allocation.
 - **Sensitivity:** Most sensitive near the replacement boundary. Small changes in the
   replacement player's `zaa` values propagate to all players' `zar` values. High-variance
   categories (SB, SV) produce the largest sensitivity — a single outlier replacement
@@ -271,8 +282,7 @@ attr(result, "anchor") = "replacement"
 - `replacement_level()`: required. Identifies the replacement player at each position,
   defines the rostered pool, and resolves multi-position eligibility before `zar()` runs.
 - `zaa()`: called internally. All `zaa()` upstream dependencies apply.
-- Projections or historical stat data: the same data frame passed to `replacement_level()`
-  should be passed here.
+- Projections or historical stat data: read from the `replacement` object.
 
 **Downstream:**
 - `dollar_values()`: primary consumer. `zar()` output feeds directly into z-score-based
@@ -282,7 +292,7 @@ attr(result, "anchor") = "replacement"
 - User: direct ranking when SGP denominators are unavailable.
 
 **Sibling functions:**
-- `par()` (via `sgp(replacement = ...)`): same quantity in SGP units. Use when historical
+- `par()`: same quantity in SGP units. Use when historical
   league data is available.
 - `zaa()`: the above-average variant. Use when replacement anchoring is not needed.
 
@@ -294,6 +304,11 @@ attr(result, "anchor") = "replacement"
 |-----------|---------|-------------|-----------------|
 | `replacement` lacks `projections` or `config` attributes | Abort | `rotostats_error_missing_replacement_attrs` | TS-ZAR-1 |
 | `replacement` carries `stat_units != "raw_projected"` (inherited from `zaa()`) | Abort | `rotostats_error_stat_units_mismatch` | TODO(planner): bind to fixture |
+| `include_raw` is not a logical scalar, or `zaa()` rejects a pool or weight argument | Abort | `rotostats_error_invalid_parameter` | TODO(planner): bind to fixture |
+| `params$multi_pos` is `"all"`, which `replacement_level()` cannot produce yet | Abort | `rotostats_error_multi_pos_all_unsupported` | TODO(planner): bind to fixture |
+
+Warnings from `zaa()` pass through: missing stats, zero playing time, unrostered players in a pool,
+unmatched `category_weight` names, and auto-weights with a combined pitcher pool.
 
 Error classes are registered in `plans/error-messages.md`.
 
@@ -324,7 +339,7 @@ incorporate current-era SB norms and do not average across structural breaks.
 
 **3. Validity threats inherited from `zaa()`**
 
-Category count scale (`category_weight` auto-compute not yet implemented), league depth
+Category count scale, league depth
 sensitivity, `pitcher_pool = "combined"` conflation, and rate stat sign convention — all
 documented in `spec-zaa.md` §Known Validity Threats — apply here as well.
 
@@ -342,8 +357,8 @@ is the correct behavior under FVARz-style replacement anchoring, not a defect.
 
 **Known limitation:** Pure FVARz-style replacement anchoring systematically undervalues
 catchers relative to observed auction market prices. This is a documented property of the
-methodology, addressed by `catcher_adjustment_method` in `replacement_level()` — see
-`spec-replacement.md`.
+methodology. `catcher_adjustment_method` in `replacement_level()` does not address it: it changes
+only the informational `positional_adjustments`, which `zar()` does not read.
 
 If `replacement_level()` uses a global (non-positional) replacement line, both mechanisms
 collapse: all positions share a single baseline and SD context, systematically undervaluing
@@ -477,7 +492,7 @@ validation.
   positions, or scarce positions (C, SS) consistently reading higher than deep ones (OF),
   are worth investigating and may indicate a global rather than per-position replacement
   line.
-- **Method equivalence check:** `total_zar` under `hitter_pool = "combined"`
+- **Method equivalence check:** `total_zar` under `batter_pool = "combined"`
   should rank hitters similarly to the FanGraphs auction calculator output for
   non-SB, non-SV categories. Spearman ρ > 0.90 among hitters is a reasonable
   threshold. Divergence at catcher (scarcity encoding differs between methods)

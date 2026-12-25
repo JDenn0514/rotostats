@@ -1,6 +1,7 @@
 # Spec: `boundary_rate_method = "sgp_pool"` in `replacement_level()`
 
 > **Status:** Draft · 2026-04-18
+> **Not built yet:** `boundary_rate_method = "sgp_pool"` currently aborts with `rotostats_error_not_implemented`.
 > **Parent spec:** `specs/spec-replacement.md`
 > **Plan reference:** `plans/replacement-cleanup.md` §"R3 — replacement-sgp-pool-rate-spec"
 > **Registers new error classes:** `rotostats_error_missing_rate_conversion_attr`,

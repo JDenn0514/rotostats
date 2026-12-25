@@ -63,10 +63,10 @@ pvm(
 |-----------|------|----------|-------|
 | `replacement` | replacement_level output | Yes | Must carry `projections` and `config` as attributes. Produced by `replacement_level()`. Any other object aborts with `rotostats_error_missing_replacement_attrs`. |
 | `include_raw` | logical | No | Default `FALSE`. When `TRUE`, include `contrib_[cat]` columns (raw above-replacement contributions before pool normalization) in the output. |
-| `cat_pct` | character or named numeric | No | `"auto"` (default) — derive from config. `"equal"` — flat across all categories. Named numeric vector — explicit weights, must sum to 1.0. |
-| `rate_pool` | character | No | `"ip_weighted"` (default) — volume-weight rate stat contributions in raw stat space. `"pool_average"` — Zola canonical extras method with pool-average baseline. `"fixed_baseline"` — counting equivalents using fixed baseline constants from `config`, consistent with `sgp(rate_conversion = "fixed_baseline")`. |
+| `cat_pct` | character or named numeric | No | `"auto"` (default) — derive from config. `"equal"` — flat across all categories. Named numeric vector — one explicit weight of 0 or more per category, must sum to 1.0. |
+| `rate_pool` | character | No | `"ip_weighted"` (default) — volume-weight rate stat contributions in raw stat space. `"pool_average"` — Zola canonical extras method with pool-average baseline. `"fixed_baseline"` — counting equivalents using the fixed constants in `baseline`. |
 | `sub_replacement` | character | No | `"clip"` (default) — clip sub-replacement contributions to 0; sum-to-1 invariant holds across all rostered players. `"negative"` — allow negative values for sub-replacement players; only positive contributors included in pool denominator (Zola canonical). |
-| `baseline` | named numeric | No | Per-category baseline overrides. Names must match scored rate stat categories. Only used when `rate_pool = "fixed_baseline"`. When `NULL` (default), baseline constants are read from `config` automatically. Supports any rate stats present in the league configuration, not just ERA, WHIP, and AVG. |
+| `baseline` | named numeric | With `"fixed_baseline"` | Baseline of every scored rate stat, not just ERA, WHIP, and AVG, and including stats declared with `rate_denominators`. Names must be scored categories. Only used when `rate_pool = "fixed_baseline"`; `config` holds no baselines. |
 
 ### Parameter semantics (default vs explicit)
 
@@ -74,56 +74,59 @@ pvm(
 
 **Default-path behavior (`missing(x)`):** `include_raw = FALSE`; no `contrib_[cat]` columns are added to the output.
 
-**Explicit-path behavior (user supplied):** Must be a logical scalar (`TRUE` or `FALSE`). TODO(user): decide error class for non-logical / non-scalar `include_raw` (not currently listed in Error Handling table). When `TRUE`, include `contrib_[cat]` columns in the output; when `FALSE`, omit them.
+**Explicit-path behavior (user supplied):** Must be a logical scalar (`TRUE` or `FALSE`); otherwise aborts with `rotostats_error_invalid_parameter`. When `TRUE`, include `contrib_[cat]` columns in the output; when `FALSE`, omit them.
 
 ### Parameter: `cat_pct`
 
-**Default-path behavior (`missing(x)`):** `cat_pct = "auto"`; CAT% is derived from `league_config` using `hitter_split / n_hitter_cats` and `(1 - hitter_split) / n_pitcher_cats`. Uses the conventional 67/33 hitter/pitcher split unless overridden in `league_config`.
+**Default-path behavior (`missing(x)`):** `cat_pct = "auto"`; CAT% is derived from `league_config` using `budget_split / n_hitter_cats` and `(1 - budget_split) / n_pitcher_cats`. `league_config()` defaults to a 60/40 hitter/pitcher split.
 
-**Explicit-path behavior (user supplied):** Must be either the string `"auto"`, the string `"equal"`, or a named numeric vector. If a named numeric vector: names must cover all scored categories (else abort with `rotostats_error_category_mismatch`) and values must satisfy `|sum(cat_pct) - 1.0| < 1e-10` (else abort with `rotostats_error_cat_pct_sum`). TODO(user): decide error class for `cat_pct` values that are neither `"auto"`, `"equal"`, nor a named numeric vector (e.g., unnamed numeric, other strings).
+**Explicit-path behavior (user supplied):** Must be either the string `"auto"`, the string `"equal"`, or a named numeric vector. If a named numeric vector: names must cover all scored categories (else abort with `rotostats_error_category_mismatch`) and values must satisfy `|sum(cat_pct) - 1.0| < 1e-10` (else abort with `rotostats_error_cat_pct_sum`). Negative, missing, infinite or repeated weights (ignoring letter case), and values that are neither `"auto"`, `"equal"`, nor a named numeric vector, abort with `rotostats_error_invalid_parameter`.
 
 ### Parameter: `rate_pool`
 
 **Default-path behavior (`missing(x)`):** `rate_pool = "ip_weighted"`; rate stat contributions are volume-weighted in raw stat space using `PS[j, IP] / mean_rostered_IP` or `PS[j, AB] / mean_rostered_AB`.
 
-**Explicit-path behavior (user supplied):** Must be one of `"ip_weighted"`, `"pool_average"`, or `"fixed_baseline"`. TODO(user): decide error class for unrecognized `rate_pool` values (not currently listed in Error Handling table). When `"fixed_baseline"` is supplied and a scored rate stat category has no baseline in `config` and no override in `baseline`, abort with the class marked TBD in the Error Handling table.
+**Explicit-path behavior (user supplied):** Must be one of `"ip_weighted"`, `"pool_average"`, or `"fixed_baseline"`; otherwise aborts with `rotostats_error_invalid_parameter`. When `"fixed_baseline"` is supplied and a scored rate stat has no entry in `baseline`, aborts with `rotostats_error_missing_config_field`.
 
 ### Parameter: `sub_replacement`
 
 **Default-path behavior (`missing(x)`):** `sub_replacement = "clip"`; sub-replacement contributions are clipped to 0, and the sum-to-1 invariant holds across all rostered players.
 
-**Explicit-path behavior (user supplied):** Must be one of `"clip"` or `"negative"`. TODO(user): decide error class for unrecognized `sub_replacement` values (not currently listed in Error Handling table). When `"negative"`, sub-replacement players retain negative contributions; only positive contributors enter the pool denominator.
+**Explicit-path behavior (user supplied):** Must be one of `"clip"` or `"negative"`; otherwise aborts with `rotostats_error_invalid_parameter`. When `"negative"`, sub-replacement players retain negative contributions; only positive contributors enter the pool denominator.
 
 ### Parameter: `baseline`
 
-**Default-path behavior (`missing(x)`):** `baseline = NULL`; baseline constants are read automatically from `config` when `rate_pool = "fixed_baseline"`. When `rate_pool != "fixed_baseline"`, `baseline` is ignored.
+**Default-path behavior (`missing(x)`):** `baseline = NULL`. With `rate_pool = "fixed_baseline"` and a scored rate stat this aborts with `rotostats_error_missing_config_field`.
 
-**Explicit-path behavior (user supplied):** Must be a named numeric vector whose names match scored rate stat categories present in the league configuration. TODO(user): decide error class for non-numeric / non-named `baseline` inputs, and for `baseline` names that do not correspond to scored rate stat categories. Only consulted when `rate_pool = "fixed_baseline"`; TODO(user): decide whether supplying `baseline` under a non-fixed_baseline `rate_pool` is a silent no-op or an error.
+**Explicit-path behavior (user supplied):** Must be a named numeric vector (else `rotostats_error_invalid_parameter`) whose names are scored categories, in any letter case (else `rotostats_error_category_mismatch`). Both checks run for every `rate_pool`; the values are only used when `rate_pool = "fixed_baseline"`.
 
 **Outputs:**
 
-Returns a data frame with one row per rostered player:
+Returns a data frame with one row per player with an assigned position. `Pool[c]`,
+`mean_rostered_IP` and `mean_rostered_AB` use rostered players only, so rostered players' shares sum
+to 1; other players' shares are measured against the same `Pool[c]` and come on top of that total.
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `contrib_[cat]` | numeric | Raw above-replacement contribution per category before pool normalization; volume-adjusted for rate stats. Included only when `include_raw = TRUE`. |
+| `contrib_[cat]` | numeric | Raw above-replacement contribution per category, before volume weighting and pool normalization. Included only when `include_raw = TRUE`. |
 | `pvm_[cat]` | numeric | Proportional share of above-replacement pool for category `c`; 0–1; one column per scored category |
 | `total_pvm` | numeric | CAT%-weighted sum of per-category shares; interpretable as fraction of total auction budget |
 
 ```r
 attr(result, "units")  = "budget_fraction"
 attr(result, "anchor") = "replacement"
+attr(result, "cat_pct") # the category weights behind total_pvm; dollar_values() reads them
 ```
 
 **Required columns in `projections` (extracted from replacement):**
 
 | Column | Used for |
 |--------|----------|
-| Player ID column (name TBD from config) | Row identity |
-| Position column | Pool boundary enforcement |
+| `PLAYER_ID` | Row identity |
 | One column per scored category | Core formula |
-| `IP` | Rate stat volume weighting (ERA, WHIP) when `rate_pool = "ip_weighted"` |
-| `AB` | Rate stat volume weighting (AVG) when `rate_pool = "ip_weighted"` |
+| The volume column of each scored rate stat (`IP` for ERA and WHIP, `AB` for AVG, `PA` for OBP; see `rate_stat_denominators()`) | Rate stat volume weighting, and the extras of `"pool_average"` and `"fixed_baseline"` |
+
+`replacement_level()` has already checked these columns.
 
 ---
 
@@ -154,13 +157,22 @@ Abort with `rotostats_error_stat_units_mismatch` if `attr(replacement, "stat_uni
 
 ### Step 2 — Identify the rostered pool
 
-Rostered players are the top `n_teams × roster_slots` players at each position, using the
-same pool boundary as `replacement_level()`. This is the identical pool used to compute the
-replacement stat line — no separate boundary computation is performed by `pvm()`.
+Rostered players are those `replacement_level()` marks as inside the league's roster spots
+(`attr(replacement, "rostered")`), combo slots included. No separate boundary computation is
+performed by `pvm()`. If the object has no such flag, or a side has no rostered player, every player
+on that side counts toward its pools and `rotostats_warning_unrostered_in_pool` is given.
 
 ### Step 3 — Compute above-replacement contribution per player per category
 
-First compute the signed raw contribution for each player and category:
+**Replacement baseline:** `RS[c]` is the slot-weighted mean of the positions' replacement lines. A
+single `pitcher_slots` number is split as in `replacement_level()`, from
+`params$sp_rp_split_default` (60/40 when absent). Positions whose line is `NA` are left out with
+their slots; if all are, `RS[c]` is 0. For a counting stat that means all production counts as above
+replacement; for ERA or WHIP, `"ip_weighted"` finds no contribution and aborts with
+`rotostats_error_zero_pool`.
+
+First compute the signed raw contribution for each player and category. The lower-is-better
+categories are `config$inverse_categories` when declared, else `inverse_categories()`:
 
 **Counting stats** (HR, R, RBI, SB, K, W, SV, HLD, SVHD, QS):
 
@@ -227,8 +239,10 @@ Pool[WHIP] = sum(contrib[j, WHIP] × PS[j, IP] / mean_rostered_IP   for all rost
 Pool[AVG]  = sum(contrib[j, AVG]  × PS[j, AB] / mean_rostered_AB   for all rostered j)
 ```
 
-Where `mean_rostered_IP` and `mean_rostered_AB` are the mean projected IP and AB across all
-rostered pitchers and hitters respectively (computed from the rostered pool in `projections`).
+Where `mean_rostered_IP` and `mean_rostered_AB` are the mean projected IP and AB across the
+rostered pitchers and hitters with playing time (computed from the rostered pool in
+`projections`). Every other rate stat uses its own volume column in the same way, such as PA for OBP
+and OPS, or the one given to `replacement_level(rate_denominators = )`.
 
 This approach stays in raw stat space — no SGP infrastructure required. It is consistent with
 how `zaa()` / `zar()` handle rate stat volume weighting.
@@ -252,11 +266,9 @@ baseline constants required. This is the canonical Zola / MastersBall formulatio
 
 **`rate_pool = "fixed_baseline"`:**
 
-Transform ERA, WHIP, and AVG to counting-equivalent units using fixed baseline constants,
-consistent with `sgp(rate_conversion = "fixed_baseline")`. Baseline constants are read from
-`config` automatically; supply `baseline` (a named numeric vector) to override per-category.
-The resulting `Pool[c]` is in counting-equivalent units. Use when consistency with SGP-based
-valuations is preferred over self-containment.
+Same extras as `"pool_average"`, with the constants in `baseline` (a named numeric vector) as the
+reference point instead of the pool mean. The resulting `Pool[c]` is in counting-equivalent units.
+Use when the reference point should not move with the player pool.
 
 ### Step 5 — Compute per-player, per-category proportional shares
 
@@ -273,7 +285,7 @@ pvm[i, ERA] = (contrib[i, ERA] × PS[i, IP] / mean_rostered_IP) / Pool[ERA]
 If `Pool[c] = 0` (all rostered players are sub-replacement in category `c`), abort with
 `rotostats_error_zero_pool`.
 
-When `sub_replacement = "clip"`: all `pvm[i, c]` values are in [0, 1] and
+When `sub_replacement = "clip"`: rostered players' `pvm[i, c]` values are in [0, 1] and
 `sum(pvm[j, c]) = 1.0` across all rostered players for each category.
 
 When `sub_replacement = "negative"`: positive-contributing players have `pvm[i, c] > 0`
@@ -287,8 +299,9 @@ total_pvm[i] = sum(pvm[i, c] × CAT%[c]  for all scored categories c)
 ```
 
 Where `CAT%[c]` is derived from the `cat_pct` parameter (see cat_pct Parameter below).
-`total_pvm[i]` is the fraction of the total auction budget this player is worth. To convert
-to dollars: `total_pvm[i] × total_budget`.
+`total_pvm[i]` is the fraction of the total auction budget this player is worth. `dollar_values()`
+converts it to prices, dividing each side's budget among its rostered players (see
+`spec-dollar-values.md`).
 
 **Note on cross-method comparison:** `total_pvm` is in budget-fraction units, not standings
 points (`total_par`) or standard deviations (`total_zar`). The three totals are not directly
@@ -306,11 +319,11 @@ Controls CAT% allocation used in Step 6.
 Derive CAT% from `league_config` using the hitter/pitcher budget split and category counts:
 
 ```
-CAT%[hitter_cat]  = hitter_split / n_hitter_cats
-CAT%[pitcher_cat] = (1 - hitter_split) / n_pitcher_cats
+CAT%[hitter_cat]  = budget_split / n_hitter_cats
+CAT%[pitcher_cat] = (1 - budget_split) / n_pitcher_cats
 ```
 
-Uses the conventional 67% / 33% hitter/pitcher split unless overridden in `league_config`.
+`budget_split` comes from `league_config()`, whose default is 0.60.
 This is the correct default for standard 5×5 rotisserie — it follows directly from the
 equal-standings-point structure of rotisserie scoring.
 
@@ -329,7 +342,8 @@ diagnostic comparison against `"auto"`.
 
 User-supplied explicit weights. Names must cover all scored categories. Values must sum to 1.0
 within floating-point tolerance (|sum - 1.0| < 1e-10); abort with `rotostats_error_cat_pct_sum`
-if violated.
+if violated. Names are checked before the sum. Each weight must be a finite number of 0 or more,
+given once.
 
 ---
 
@@ -342,11 +356,15 @@ if violated.
 | `Pool[c] = 0` for any category (all rostered players sub-replacement) | `cli_abort()` | `rotostats_error_zero_pool` | TS-PVM-6 |
 | `cat_pct` named vector does not sum to 1.0 within tolerance | `cli_abort()` | `rotostats_error_cat_pct_sum` | TS-PVM-8 |
 | `cat_pct` names do not cover all scored categories | `cli_abort()` | `rotostats_error_category_mismatch` | TS-PVM-8 |
-| Any `pvm[i, c]` exceeds 0.25 | `cli_warn()` (always) | `rotostats_warning_pvm_concentration` | TS-PVM-7 |
-| `sum(pvm[j, c])` deviates from 1.0 by more than 1e-10 for any category | `cli_warn()` (always) | `rotostats_warning_pvm_sum` | TODO(planner): bind to fixture |
-| `rate_pool = "fixed_baseline"` and a rate stat category has no baseline in `config` and no override in `baseline` | `cli_abort()` | TBD | TODO(planner): bind to fixture |
+| `cat_pct` has a negative, missing, infinite or repeated weight; an argument has an invalid type or value | `cli_abort()` | `rotostats_error_invalid_parameter` | `tests/testthat/test-issue-54.R` |
+| `baseline` names a category that is not scored | `cli_abort()` | `rotostats_error_category_mismatch` | TODO(planner): bind to fixture |
+| `params$multi_pos` is `"all"`, which `replacement_level()` cannot produce yet | `cli_abort()` | `rotostats_error_multi_pos_all_unsupported` | TODO(planner): bind to fixture |
+| No rostered flag, or a side without rostered players | `cli_warn()` | `rotostats_warning_unrostered_in_pool` | `tests/testthat/test-issue-54.R` |
+| Any rostered player's `pvm[i, c]` exceeds 0.25 | `cli_warn()` (always) | `rotostats_warning_pvm_concentration` | TS-PVM-7 |
+| Rostered players' positive `pvm[j, c]` deviate from a sum of 1.0 by more than 1e-10 for any category | `cli_warn()` (always) | `rotostats_warning_pvm_sum` | TODO(planner): bind to fixture |
+| `rate_pool = "fixed_baseline"` and a scored rate stat has no entry in `baseline` | `cli_abort()` | `rotostats_error_missing_config_field` | TODO(planner): bind to fixture |
 
-_All classes must be registered in `plans/error-messages.md` before implementation._
+All classes are registered in `plans/error-messages.md`.
 
 ---
 
@@ -358,7 +376,7 @@ PVM addresses this gap: it requires only the player pool itself and a replacemen
 
 **Primary alternative: z-scores.** Z-scores measure how unusual a player is relative to the distribution of all pool players (in standard deviation units). PVM measures what fraction of the total above-replacement resource the player controls (in proportion units). Both are valid no-history approaches; PVM has a more direct interpretation for auction valuation because each proportion multiplied by CAT$ immediately yields a dollar value, while z-score-to-dollar conversion requires an additional scaling step.
 
-**SGP is preferred when league history is available.** PVM is the fallback for users without history. The design intent is that `dollar_values()` selects the method based on data availability, but users can also call `pvm()` directly.
+**SGP is preferred when league history is available.** PVM is the fallback for users without history. `dollar_values()` prices whichever valuations it is given, one or several side by side.
 
 ---
 
@@ -366,7 +384,7 @@ PVM addresses this gap: it requires only the player pool itself and a replacemen
 
 | Assumption | Testable? | How to Test / Basis |
 |-----------|-----------|---------------------|
-| Pool boundary `n_teams × roster_slots` correctly identifies all rostered players | Yes | Verify `sum(pvm[j, c]) = 1.0` for all c after pool normalization |
+| The `rostered` flag from `replacement_level()` identifies all rostered players | Yes | Verify `sum(pvm[j, c]) = 1.0` for all c after pool normalization |
 | Replacement-level player has `pvm[i, c] ≈ 0` for all categories by construction | Yes | Unit test: replacement boundary player's raw pvm before clip should be exactly 0 |
 | Rate stat non-additivity requires a separate Pool[c] formula | Yes | Compare IP-weighted pool denominator to naive summation; quantify error for edge cases (single dominant closer, etc.) |
 | Projections incorporate realistic playing time; no minimum AB/IP filter needed | Partially | Check pool composition for part-time or injured players with full-season projections; flag if any single player's projected PA < threshold |
@@ -380,7 +398,7 @@ PVM addresses this gap: it requires only the player pool itself and a replacemen
 
 - **Primary use:** Produce per-category proportional pool shares that feed `dollar_values()` when league standings history is unavailable
 - **Consumer:** `dollar_values()` (primary), direct user inspection (secondary)
-- **How consumed:** `dollar_values()` multiplies `total_pvm` by `total_budget` to produce total dollar values per player. Direct users inspect `pvm` output to compare players within a single category.
+- **How consumed:** `dollar_values()` divides each side's share of the budget, taken from `cat_pct`, in proportion to `total_pvm`. Direct users inspect `pvm` output to compare players within a single category.
 - **Sensitivity:** All `pvm` values are jointly determined — adding or removing a single player from the pool shifts every other player's `pvm` in that category. A player who dominates one category (e.g., >20% of the SB pool) suppresses all other players' SB shares. The sum-to-1 constraint means adding a very large-projection player to the pool reduces every other player's share proportionally.
 
 ---
@@ -388,11 +406,11 @@ PVM addresses this gap: it requires only the player pool itself and a replacemen
 ## Dependencies
 
 **Upstream:**
-- `replacement_level()`: provides `RS[c]` (the replacement stat line per category), defines the pool boundary (`n_teams × roster_slots`), and carries `projections` and `config` as attributes on the returned object
+- `replacement_level()`: provides the replacement stat line per position, marks who is rostered, and carries `projections` and `config` as attributes on the returned object
 - `projections` and `config` are extracted from `attr(replacement, "projections")` and `attr(replacement, "config")` at call time — no separate `stats` argument is required
 
 **Downstream:**
-- `dollar_values()`: multiplies `total_pvm` by `total_budget` to produce auction dollar values; `pvm()` output is the primary input when `method = "pvm"` is selected
+- `dollar_values()`: turns `total_pvm` into auction dollar values
 - User: direct inspection of per-category pool shares for within-category player comparison without dollar conversion
 
 **Sibling functions:**
@@ -400,7 +418,6 @@ PVM addresses this gap: it requires only the player pool itself and a replacemen
 - `zar()`: same above-replacement quantity in standard deviation units; use when historical data is unavailable, same as `pvm()`, but z-scores are calibrated to the within-position distribution rather than the total above-replacement pool. Prefer `pvm()` when the proportional pool share interpretation is more useful than the distributional interpretation.
 - `zaa()`: above-average z-scores without a replacement anchor; use when replacement anchoring is not needed.
 - `sgp()`: raw standings-point conversion without replacement subtraction; not an alternative to `pvm()` but an upstream building block for `par()`.
-- `dollar_values()`: primary downstream consumer; multiplies `total_pvm` by `total_budget` to produce auction dollar values.
 
 ---
 
@@ -415,7 +432,7 @@ PVM addresses this gap: it requires only the player pool itself and a replacemen
 Resolved via three options via `rate_pool`: `"ip_weighted"` (default) volume-weights contributions
 in raw stat space, consistent with the no-history design goal and `zaa()` / `zar()`; `"pool_average"`
 implements the canonical Zola extras method using an endogenous pool-average baseline; `"fixed_baseline"`
-aligns with `sgp(rate_conversion = "fixed_baseline")` for users who want cross-method consistency.
+uses constants the caller supplies.
 
 ---
 
@@ -514,7 +531,7 @@ These fire on every call and are automatable as unit tests.
 - No single player's `pvm[i, c]` exceeds 0.25 (otherwise the concentration warning would also fire — not this fixture's target).
 
 **Target guard / behavior under test:**
-- `sum(pvm[j, c]) == 1.0` within 1e-10 for every scored category `c`; no `rotostats_warning_pvm_sum` fires.
+- `sum(pvm[j, c]) == 1.0` over rostered players, within 1e-10, for every scored category `c`; no `rotostats_warning_pvm_sum` fires.
 
 **Guards that MUST NOT fire first (non-target):**
 - `rotostats_error_missing_replacement_attrs` — attributes are present.
@@ -538,7 +555,7 @@ These fire on every call and are automatable as unit tests.
 - Remaining parameters at defaults; no single positive player's `pvm[i, c]` exceeds 0.25.
 
 **Target guard / behavior under test:**
-- Sum of `pvm[j, c]` restricted to positive-contributing players equals 1.0 within 1e-10 for each category; sub-replacement players have `pvm[i, c] < 0`; total sum across all rostered players is less than 1.0 by the magnitude of negative shares.
+- Sum of `pvm[j, c]` restricted to positive-contributing rostered players equals 1.0 within 1e-10 for each category; sub-replacement players have `pvm[i, c] < 0`; total sum across all rostered players is less than 1.0 by the magnitude of negative shares.
 
 **Guards that MUST NOT fire first (non-target):**
 - `rotostats_error_missing_replacement_attrs` — attributes present.
@@ -683,6 +700,5 @@ Run once per projection vintage during Q3 validation.
   Deviations above 0.15 should trigger investigation; identify which categories are driving
   the divergence. Divergence at SV and SB is expected and is not a failure signal.
 - **cat_pct = "auto" vs "equal" comparison:** Run both and compare `total_pvm` rankings. In a
-  standard 5×5 league these should produce near-identical rankings. Material divergence
-  indicates the hitter/pitcher split in `league_config` differs from the 67/33 convention —
-  inspect config before use.
+  standard 5×5 league these should produce similar rankings within each side. Across sides they
+  differ by the hitter/pitcher split: `"equal"` gives each side half in a 5×5 league.

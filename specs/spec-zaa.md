@@ -53,12 +53,11 @@ and scarcity analysis; also the internal building block for `zar()`.
 
 ## Formal Definition
 
-`zaa(stats = NULL, config = NULL, replacement = NULL, pitcher_pool = "combined", hitter_pool = "positional", category_weight = NULL, weight_method = "none", ...)`
+`zaa(stats = NULL, config = NULL, replacement = NULL, pitcher_pool = "combined", batter_pool = "positional", category_weight = NULL, weight_method = "none", ...)`
 
 `config` is a `league_config` object (see `plans/implementation/league-config-impl.md`).
 `config$categories` defines which columns in `stats` are scored categories and drives
-the Step 3 sum and the Step 4 `weight_method` auto-compute. `config$pitcher_slots`
-provides the SP/RP split used when `pitcher_pool = "split"`.
+the Step 3 sum and the Step 4 `weight_method` auto-compute.
 
 **Step 1 — Define the player pool:**
 
@@ -67,10 +66,13 @@ provides the SP/RP split used when `pitcher_pool = "split"`.
 `stats` or `config` arguments. When `replacement = NULL`, both `stats` and
 `config` are required.
 
-If `replacement` is provided (a `replacement_level()` object), restrict to the rostered
-player pool it defines. Otherwise use all rows in `stats`. When called internally by
-`zar()`, `replacement` is always provided — fringe players below the replacement boundary
-are excluded from the distribution.
+If `replacement` is provided (a `replacement_level()` object), compute means, SDs and category
+counts from the players it marks as rostered (`attr(replacement, "rostered")`). Every player with
+an assigned position is scored against that pool, rostered or not. If the object has no rostered
+flag, or a pool has fewer than two rostered players, all players of the pool are used and
+`rotostats_warning_unrostered_in_pool` is given. Otherwise use all rows in `stats`. When called
+internally by `zar()`, `replacement` is always provided — fringe players below the replacement
+boundary are excluded from the distribution.
 
 When `replacement = NULL`, `zaa()` emits `cli_inform()` noting that the pool is
 unrestricted and the within-position SD may be inflated by marginal players. Users who
@@ -78,7 +80,7 @@ want a tighter distribution should supply a `replacement_level()` object.
 
 **`stat_units` guard:** When `replacement` is provided, `zaa()` checks
 `attr(replacement, "stat_units")` and aborts with
-`rotostats_error_stat_units_mismatch` if the value is `"full_season_normalized"`.
+`rotostats_error_stat_units_mismatch` if the value is not `"raw_projected"`.
 Using normalized inputs causes double-application of IP/AB weighting in Step 2b
 and produces z-scores on the wrong scale. This guard is inherited by `zar()` by
 delegation — `zar()` does not check the attribute directly.
@@ -95,17 +97,17 @@ Positional grouping is controlled by `pitcher_pool`:
   only against other RPs. This is the FVARz/BIGz approach — more principled for leagues
   where SP/RP ranking precision matters.
 - `"none"`: all *pitchers* form a single pool with no SP/RP split. Hitter
-  pooling is unaffected — it continues to follow `hitter_pool`. Not recommended
+  pooling is unaffected — it continues to follow `batter_pool`. Not recommended
   for standard rotisserie formats. For FanGraphs-style combined hitter z-scores,
-  use `hitter_pool = "combined"` instead.
+  use `batter_pool = "combined"` instead.
 
-**`hitter_pool`** controls how hitter z-scores are pooled:
+**`batter_pool`** controls how hitter z-scores are pooled:
 
 - `"positional"` (default): z-scores are computed within each position's
   rostered pool. The position boundaries are provided by the `replacement`
   object when supplied; when `replacement = NULL`, `zaa()` uses the positions
-  present in `stats$pos_eligibility` (first position only). This is the
-  FVARz/BIGz approach.
+  present in `stats$pos_eligibility` (the first position on the row's own side; a
+  batter row listing `"DH|SP"` is a DH). This is the FVARz/BIGz approach.
 
 - `"combined"`: all hitters form a single pool. Position is not used in
   z-score computation. The `replacement` object still defines the rostered
@@ -114,11 +116,17 @@ Positional grouping is controlled by `pitcher_pool`:
   calculator approach.
 
 For hitters, positional grouping follows `replacement_level()` pool definitions (C, 1B, 2B,
-3B, SS, OF, CI, MI, UTIL as applicable). Multi-position eligibility is resolved by
+3B, SS, OF, DH; combo slots have no pool of their own). Multi-position eligibility is resolved by
 `replacement_level()` before `zaa()` runs.
 
 Within each positional group, z-scores are computed differently for counting stats vs.
 rate stats.
+
+**Missing stats:** A player whose value is `NA`, `NaN` or infinite gets `NA` in that category and
+is left out of the pool's mean and SD. One `rotostats_warning_missing_stat` per call lists each
+affected category and how many players are missing it. Use 0, not `NA`, for a counting stat a
+player is projected not to earn. If the rostered players of a pool have no spread in a category,
+everyone with a value gets 0; if none of them has a value, the category is `NA` for the pool.
 
 **Counting stats (HR, R, RBI, SB, K, W, SV, HLD, QS, SVHD — more is better):**
 
@@ -126,10 +134,17 @@ rate stats.
 z[i, c] = (stat[i, c] - mean_stat[c, pos]) / SD_stat[c, pos]
 ```
 
+A lower-is-better counting stat, such as L, is negated. The lower-is-better set is
+`config$inverse_categories` when declared, which replaces the default list, else
+`inverse_categories()`.
+
 Unweighted (population) mean and SD. Playing time differences already manifest in
 full-season projected totals, so no volume adjustment is needed.
 
-**Rate stats (ERA, WHIP, AVG) — two-step volume-weighted approach:**
+**Rate stats (ERA, WHIP, AVG) — two-step volume-weighted approach.** Every rate stat in
+`rate_stat_denominators()` is treated this way with its own volume column (such as PA for OBP), and
+so is a stat that `replacement_level(rate_denominators = )` declared. Without a `replacement` object
+there is no way to declare one, so a custom rate counts as a counting stat.
 
 Step 2a — Raw z-score (unweighted mean and SD):
 
@@ -155,7 +170,8 @@ z[i, AVG]     = z_vol[i, AVG] / SD(z_vol[AVG, pos])
 
 `SD(z_vol[c, pos])` is the unweighted population SD of the volume-weighted z-scores
 within the positional group. This re-standardization returns the values to a z-score
-scale comparable across categories.
+scale comparable across categories. A player with 0 or missing volume gets `NA`, with
+`rotostats_warning_zero_playing_time`.
 
 A pitcher with more projected IP receives proportionally more ERA/WHIP z-score credit
 than a pitcher with identical rate stats but fewer innings, reflecting their actual
@@ -172,8 +188,10 @@ computed on the wrong scale.
 **Step 3 — Sum across all scored categories:**
 
 ```
-total_zaa[i] = sum(z[i, c] for all scored categories c)
+total_zaa[i] = sum(z[i, c] for all categories c scored on the player's side)
 ```
+
+`NA`s are skipped.
 
 **Step 4 — Normalize across positions (optional):**
 
@@ -192,13 +210,23 @@ category count across player groups:
 When `weight_method != "none"`, category counts are auto-computed from the scored category
 list. Per-category `zaa_[cat]` columns are not scaled — only `total_zaa` is affected.
 
+Category counts use only the categories scored by the group's own side, leaving out any that are
+0 or missing for all rostered players of the pool. Under `pitcher_pool = "split"`, starters with no
+saves are therefore counted on one category fewer.
+
+`category_weight` names are matched to each player's position under every `pitcher_pool` and
+`batter_pool`; a shared pool's label (such as `ALL_PITCHERS`) covers the players in it whose
+position is not named. Players matched by neither get 1. A name that matches no player gives
+`rotostats_warning_unmatched_category_weight`.
+
 `category_weight` (named numeric vector mapping position labels to multipliers, e.g.,
 `c(SP = 0.8, RP = 0.8)`) overrides `weight_method` when provided. Manual overrides take
 precedence over auto-computation and allow arbitrary scaling not expressible through
 `weight_method`.
 
 **Warning interaction with `pitcher_pool`:** When `weight_method != "none"` and
-`pitcher_pool = "combined"`, `zaa()` emits `cli_warn()` noting that auto-computed weights
+`pitcher_pool = "combined"`, `zaa()` emits `rotostats_warning_auto_weight_combined_pool`, noting that
+auto-computed weights
 treat all pitchers as having `n_pitcher_categories` non-zero categories, but SPs contribute
 ≈0 to saves/holds and RPs contribute ≈0 to wins. The computed weight will slightly
 overstate the normalization factor for both groups. Specify `pitcher_pool = "split"` for
@@ -213,24 +241,26 @@ category, plus `total_zaa`.
 attr(result, "units")        = "zscore"
 attr(result, "anchor")       = "average"
 attr(result, "distribution") = named list of per-category distribution parameters
+attr(result, "pool_labels")  = the pool each row was scored in
+attr(result, "multiplier")   = each row's multiplier on total_zaa; only when weights are used
 ```
 
 **`attr(result, "distribution")` schema:**
 
-When `hitter_pool = "positional"`: a nested list keyed first by position, then
-by category:
+The list is keyed by side first (`batter`, `pitcher`). Under `batter_pool = "positional"` and
+`pitcher_pool = "split"`, that side is a nested list keyed by position, then by category:
 
 ```
-distribution$C$HR    = list(mean = ..., sd = ..., sd_vol = ...)
-distribution$SP$ERA  = list(mean = ..., sd = ..., sd_vol = ...)
+distribution$batter$C$HR     = list(mean = ..., sd = ...)
+distribution$pitcher$SP$ERA  = list(mean = ..., sd = ..., sd_vol = ...)
 ```
 
-When `hitter_pool = "combined"` or for pitchers under `pitcher_pool = "combined"`:
-a flat list keyed by category:
+Under `batter_pool = "combined"` and `pitcher_pool = "combined"` or `"none"`, it is a flat list
+keyed by category:
 
 ```
-distribution$HR  = list(mean = ..., sd = ...)
-distribution$ERA = list(mean = ..., sd = ..., sd_vol = ...)
+distribution$batter$HR   = list(mean = ..., sd = ...)
+distribution$pitcher$ERA = list(mean = ..., sd = ..., sd_vol = ...)
 ```
 
 `sd_vol` is the population SD of the volume-weighted z-scores (Step 2b
@@ -273,7 +303,7 @@ to be reliable.
 | ERA and WHIP z-scores are negated | Yes | Rate stat sign check: pitcher below position-mean ERA must have positive `zaa_era` |
 | `stats` input contains full-season totals including `IP` and `AB` columns | Yes | If rates are passed, z-scores are on the wrong scale; check HR values are in the range 5–50, not 0.03–0.25; check IP is in the range 20–220, not 0.1–1.4 |
 | Counting stat z-scores use unweighted mean and SD | No | Theoretical: playing time differences already manifest in raw projected totals — valid only when input is full-season volume |
-| Pool is rostered players when `replacement` is provided | Yes | Verify that pool restriction narrows the within-position SD relative to the full-stats pool |
+| Pool statistics come from rostered players when `replacement` is provided | Yes | Rostered players' z-scores average 0 with SD 1 in each pool; verify that pool restriction narrows the within-position SD relative to the full-stats pool |
 | `pitcher_pool = "combined"` default is acceptable | Partial | Compare SP rankings under `"combined"` vs `"split"`; SPs with zero saves should rank lower under `"combined"` |
 | `weight_method = "none"` applies no adjustment | Yes | With `"none"`, `total_zaa[i]` must equal the arithmetic sum of all `zaa_[cat]` columns for player i |
 | `weight_method = "sqrt"` equalizes distributional spread across positions | Partially | Compare SD of `total_zaa` for hitters vs. pitchers under `"sqrt"` — should converge; independence of per-category z-scores (the theoretical basis) is not guaranteed |
@@ -291,7 +321,7 @@ zaa(
   config          = NULL,
   replacement     = NULL,
   pitcher_pool    = "combined",
-  hitter_pool     = "positional",
+  batter_pool     = "positional",
   category_weight = NULL,
   weight_method   = "none",
   ...
@@ -302,9 +332,9 @@ zaa(
 |---|---|---|---|
 | `stats` | data frame | conditional | Player projections. Required when `replacement = NULL` or lacks `projections` attribute. Superseded by `attr(replacement, "projections")` when present. Same column requirements as `replacement_level()` — must include `IP` and `AB` as full-season totals when ERA, WHIP, or AVG are scored. |
 | `config` | league_config | conditional | League configuration object. Required when `replacement = NULL` or lacks `config` attribute. Superseded by `attr(replacement, "config")` when present. |
-| `replacement` | replacement_level output | no | When provided, restricts the player pool to rostered players (Step 1) and supplies `stats` and `config` via attributes. When `NULL`, all rows in `stats` are used and `zaa()` emits `cli_inform()` noting the pool is unrestricted. |
+| `replacement` | replacement_level output | no | When provided, means and SDs come from the players it marks as rostered (Step 1), and it supplies `stats` and `config` via attributes. When `NULL`, all rows in `stats` are used and `zaa()` emits `cli_inform()` noting the pool is unrestricted. |
 | `pitcher_pool` | character | no | `"combined"` (default) \| `"split"` \| `"none"`. Controls pitcher z-score pool grouping. See Step 2. |
-| `hitter_pool` | character | no | `"positional"` (default) \| `"combined"`. Controls hitter z-score pool grouping. See Step 2. |
+| `batter_pool` | character | no | `"positional"` (default) \| `"combined"`. Controls hitter z-score pool grouping. See Step 2. |
 | `category_weight` | named numeric | no | Manual per-position multipliers applied to `total_zaa` (e.g., `c(SP = 0.8, RP = 0.8)`). Overrides `weight_method` when provided. |
 | `weight_method` | character | no | `"none"` (default) \| `"linear"` \| `"sqrt"`. Auto-computes category-count normalization for `total_zaa`. Ignored when `category_weight` is supplied. |
 
@@ -312,45 +342,45 @@ zaa(
 
 ### Parameter: `stats`
 
-**Default-path behavior (`missing(stats)` or `stats = NULL`):** When `replacement` is supplied and carries a `projections` attribute, that attribute supersedes `stats` and no separate validation of `stats` is required. When `replacement = NULL` and `stats` is also `NULL`, `zaa()` must abort — `stats` is required in that path. TODO(user): decide default-path semantics for the no-replacement case (which error class fires on the missing-stats abort).
+**Default-path behavior (`missing(stats)` or `stats = NULL`):** When `replacement` is supplied and carries a `projections` attribute, that attribute supersedes `stats` and no separate validation of `stats` is required. When `replacement = NULL` and `stats` is also `NULL`, `zaa()` aborts with `rotostats_error_invalid_parameter` — `stats` is required in that path.
 
-**Explicit-path behavior (user supplied):** Must be a data frame containing `config$categories` columns and, when ERA/WHIP/AVG are scored, `IP` and `AB` as full-season totals. TODO(user): decide default-path semantics for column-type and column-presence checks (which error class fires — candidates: `rotostats_error_not_data_frame`, `rotostats_error_missing_column`, `rotostats_error_wrong_column_type`).
+**Explicit-path behavior (user supplied):** Must be a data frame containing `config$categories` columns and, when ERA/WHIP/AVG are scored, the volume columns behind the scored rate stats as full-season totals. Violations abort with `rotostats_error_not_data_frame`, `rotostats_error_missing_column` or `rotostats_error_wrong_column_type`.
 
 ### Parameter: `config`
 
-**Default-path behavior (`missing(config)` or `config = NULL`):** When `replacement` is supplied and carries a `config` attribute, that attribute supersedes `config` and no separate validation of `config` is required. When `replacement = NULL` and `config` is also `NULL`, `zaa()` must abort — `config` is required in that path. TODO(user): decide default-path semantics for the no-replacement case (which error class fires on the missing-config abort).
+**Default-path behavior (`missing(config)` or `config = NULL`):** When `replacement` is supplied and carries a `config` attribute, that attribute supersedes `config` and no separate validation of `config` is required. When `replacement = NULL` and `config` is also `NULL`, `zaa()` aborts with `rotostats_error_invalid_parameter` — `config` is required in that path.
 
-**Explicit-path behavior (user supplied):** Must be a `league_config` object exposing `config$categories` (non-empty character vector) and `config$pitcher_slots` (when `pitcher_pool = "split"`). TODO(user): decide default-path semantics for type/shape checks of an explicitly supplied `config`.
+**Explicit-path behavior (user supplied):** Must be a `league_config` object exposing `config$categories` and the category vector of each side. Its class is not checked.
 
 ### Parameter: `replacement`
 
 **Default-path behavior (`missing(replacement)` or `replacement = NULL`):** Validation of the `stat_units` attribute and `projections`/`config` attribute presence is skipped. `zaa()` emits `cli_inform()` noting the pool is unrestricted and uses all rows in `stats`.
 
-**Explicit-path behavior (user supplied):** Must be a `replacement_level()` object. Missing `projections` or `config` attributes fire `rotostats_error_missing_replacement_attrs`. When `attr(replacement, "stat_units") == "full_season_normalized"`, fires `rotostats_error_stat_units_mismatch`. Only `"raw_projected"` is accepted for the `stat_units` attribute.
+**Explicit-path behavior (user supplied):** Must be a `replacement_level()` object. Missing `projections` or `config` attributes fire `rotostats_error_missing_replacement_attrs`. When `attr(replacement, "stat_units")` is anything else than `"raw_projected"`, fires `rotostats_error_stat_units_mismatch`. Only `"raw_projected"` is accepted for the `stat_units` attribute.
 
 ### Parameter: `pitcher_pool`
 
 **Default-path behavior (`missing(pitcher_pool)`):** Value defaults to `"combined"`; membership-check validation is skipped because the default is known-valid.
 
-**Explicit-path behavior (user supplied):** Must be one of `"combined"`, `"split"`, `"none"`. TODO(user): decide default-path semantics for invalid-value abort (error class name is not yet registered in `plans/error-messages.md` for `zaa()` — candidates: `rotostats_error_invalid_parameter` or a new `rotostats_error_invalid_pitcher_pool`).
+**Explicit-path behavior (user supplied):** Must be one of `"combined"`, `"split"`, `"none"`; otherwise aborts with `rotostats_error_invalid_parameter`.
 
-### Parameter: `hitter_pool`
+### Parameter: `batter_pool`
 
-**Default-path behavior (`missing(hitter_pool)`):** Value defaults to `"positional"`; membership-check validation is skipped because the default is known-valid.
+**Default-path behavior (`missing(batter_pool)`):** Value defaults to `"positional"`; membership-check validation is skipped because the default is known-valid.
 
-**Explicit-path behavior (user supplied):** Must be one of `"positional"`, `"combined"`. TODO(user): decide default-path semantics for invalid-value abort (error class not yet registered for `zaa()` — candidates: `rotostats_error_invalid_parameter` or a new `rotostats_error_invalid_hitter_pool`).
+**Explicit-path behavior (user supplied):** Must be one of `"positional"`, `"combined"`; otherwise aborts with `rotostats_error_invalid_parameter`.
 
 ### Parameter: `category_weight`
 
 **Default-path behavior (`missing(category_weight)` or `category_weight = NULL`):** No manual override is applied; `weight_method` governs normalization. Type/shape validation is skipped.
 
-**Explicit-path behavior (user supplied):** Must be a named numeric vector whose names are position labels (e.g., `SP`, `RP`, hitter positions). Takes precedence over `weight_method`. TODO(user): decide default-path semantics for validation (length, naming, numeric coercion) and which error class fires on violation.
+**Explicit-path behavior (user supplied):** Must be a named numeric vector whose names are position labels (e.g., `SP`, `RP`, hitter positions). Takes precedence over `weight_method`: positions it leaves out get 1, not the auto-computed weight. Anything else aborts with `rotostats_error_invalid_parameter`.
 
 ### Parameter: `weight_method`
 
 **Default-path behavior (`missing(weight_method)`):** Value defaults to `"none"`; membership-check validation is skipped because the default is known-valid. No normalization is applied.
 
-**Explicit-path behavior (user supplied):** Must be one of `"none"`, `"linear"`, `"sqrt"`. TODO(user): decide default-path semantics for invalid-value abort (error class not yet registered for `zaa()` — candidates: `rotostats_error_invalid_parameter` or a new `rotostats_error_invalid_weight_method`).
+**Explicit-path behavior (user supplied):** Must be one of `"none"`, `"linear"`, `"sqrt"`; otherwise aborts with `rotostats_error_invalid_parameter`.
 
 ---
 
@@ -373,9 +403,8 @@ zaa(
 ## Dependencies
 
 **Upstream:**
-- `league_config()`: required. Provides `config$categories` (scored category list),
-  `config$pitcher_slots` (SP/RP split for `pitcher_pool = "split"`). See
-  `plans/implementation/league-config-impl.md`.
+- `league_config()`: required. Provides `config$categories` (scored category list) and
+  `config$inverse_categories`. See `plans/implementation/league-config-impl.md`.
 - `replacement_level()`: optional but recommended. Defines the rostered player pool and
   position boundaries for within-position distribution computation. Multi-position
   eligibility is resolved here before `zaa()` runs.
@@ -450,19 +479,12 @@ ERA/WHIP rankings.
 
 ### Statistical (Q2)
 
-_Pending — fill in after code audit of `R/zaa.R`_
+Checked in the code:
 
-Known issues to verify in audit:
-
-- **IP = 0 / AB = 0 edge case:** In Step 2b, `z_vol = z_raw × IP`. A pitcher with 0
-  projected IP produces `z_vol = 0` regardless of ERA, giving `zaa_era = 0`. This is
-  likely wrong. Confirm whether the implementation returns `NA` with `cli_warn()` for
-  players with 0 projected IP (ERA/WHIP) or 0 projected AB (AVG) — consistent with
-  SGP's behavior for the same edge case.
-- **Population vs. sample SD in re-standardization:** Step 2b divides by
-  `SD(z_vol[c, pos])`. Confirm this is the unweighted **population** SD (denominator
-  `n`), not the Bessel-corrected sample SD (denominator `n − 1`), consistent with the
-  counting stat computation.
+- **IP = 0 / AB = 0 edge case:** a player without volume gets `NA`, with
+  `rotostats_warning_zero_playing_time`, not 0.
+- **Population vs. sample SD in re-standardization:** Step 2b divides by the unweighted
+  **population** SD (denominator `n`), as the counting stat computation does.
 
 ### Decision (Q3)
 
@@ -551,7 +573,7 @@ _Pending — fill in after validation harness results_
 - 5-hitting / 4-pitching category format via `config$categories`.
 - Two fixture calls: (a) `weight_method = "linear"`; (b) `weight_method = "sqrt"`.
 - `category_weight = NULL` (no manual override).
-- `pitcher_pool` set to avoid the warning interaction — use `"split"` so `rotostats_warning_*` about combined auto-weights does not fire. TODO(planner): confirm the warning class name once registered.
+- `pitcher_pool` set to avoid the warning interaction — use `"split"` so `rotostats_warning_auto_weight_combined_pool` does not fire.
 
 **Target guard / behavior under test:**
 - Under `"linear"`: `pitcher total_zaa == 0.8 × rowSum(pitcher zaa_[cat])` (4/5 ratio).
@@ -577,7 +599,7 @@ _Pending — fill in after validation harness results_
 
 **Guards that MUST NOT fire first (non-target):**
 - `rotostats_error_stat_units_mismatch` — inapplicable here.
-- TODO(user): decide which error class fires if `category_weight` is malformed (named numeric check) — the fixture must pass a valid vector so that guard does not fire.
+- `rotostats_error_invalid_parameter` — the fixture passes a named numeric vector.
 - TODO(planner): enumerate upstream guards
 
 **Expected outcome:**
@@ -601,15 +623,15 @@ _Pending — fill in after validation harness results_
 **Expected outcome:**
 - `rank(RP_total_zaa_among_RPs, split) <= rank(RP_total_zaa_among_RPs, combined)` (lower rank number = higher placement).
 
-### TS-ZAA-8 — `hitter_pool` attribute structure
+### TS-ZAA-8 — `batter_pool` attribute structure
 
 **Preconditions (inputs must satisfy):**
-- Two parallel calls: `hitter_pool = "combined"` and `hitter_pool = "positional"`.
+- Two parallel calls: `batter_pool = "combined"` and `batter_pool = "positional"`.
 - `stats` contains hitters across multiple positions (at least 2 distinct positions).
 
 **Target guard / behavior under test:**
-- `hitter_pool = "combined"`: `attr(result, "distribution")` is a flat category-keyed list (e.g., `distribution$HR` directly).
-- `hitter_pool = "positional"`: `attr(result, "distribution")` is position-keyed then category-keyed (e.g., `distribution$C$HR`).
+- `batter_pool = "combined"`: `attr(result, "distribution")` is flat on the batter side (e.g., `distribution$batter$HR` directly).
+- `batter_pool = "positional"`: `attr(result, "distribution")` is position-keyed then category-keyed on the batter side (e.g., `distribution$batter$C$HR`).
 
 **Guards that MUST NOT fire first (non-target):**
 - `rotostats_error_stat_units_mismatch` — inapplicable.
@@ -618,15 +640,15 @@ _Pending — fill in after validation harness results_
 **Expected outcome:**
 - Names structure matches the documented `attr(result, "distribution")` schema exactly; `sd_vol` present for rate stats only.
 
-### TS-ZAA-9 — `hitter_pool` effect on z-score magnitude
+### TS-ZAA-9 — `batter_pool` effect on z-score magnitude
 
 **Preconditions (inputs must satisfy):**
 - Two synthetic hitter rows with identical `HR` total, one eligible at `C`, one at `1B`.
-- Parallel calls with `hitter_pool = "combined"` and `hitter_pool = "positional"`.
+- Parallel calls with `batter_pool = "combined"` and `batter_pool = "positional"`.
 - Catcher pool SD is narrower than combined-pool SD (a property of the synthetic data).
 
 **Target guard / behavior under test:**
-- Under `hitter_pool = "combined"`, the catcher's `zaa_hr` magnitude is smaller than under `hitter_pool = "positional"` because the combined SD is wider.
+- Under `batter_pool = "combined"`, the catcher's `zaa_hr` magnitude is smaller than under `batter_pool = "positional"` because the combined SD is wider.
 
 **Guards that MUST NOT fire first (non-target):**
 - `rotostats_error_stat_units_mismatch` — inapplicable.
@@ -671,13 +693,13 @@ table only binds each class to the fixture that exercises it.
 |-------|-----------|-----------------|
 | `rotostats_error_stat_units_mismatch` | `attr(replacement, "stat_units") != "raw_projected"` (e.g., `"full_season_normalized"`) | TODO(planner): bind to fixture |
 | `rotostats_error_missing_replacement_attrs` | `replacement` provided but missing `projections` or `config` attribute | TODO(planner): bind to fixture |
-| `rotostats_error_not_data_frame` (candidate — explicit-path `stats`) | `stats` supplied but is not a data frame | TODO(planner): bind to fixture |
-| `rotostats_error_missing_column` (candidate — explicit-path `stats`) | `stats` missing a scored-category column, `IP`, or `AB` when a rate stat is scored | TODO(planner): bind to fixture |
-| `rotostats_error_wrong_column_type` (candidate — explicit-path `stats`) | A scored category column in `stats` is not numeric | TODO(planner): bind to fixture |
-| `rotostats_error_invalid_parameter` (candidate — `pitcher_pool`, `hitter_pool`, `weight_method`) | Explicit value not in the allowed membership set | TODO(planner): bind to fixture |
+| `rotostats_error_not_data_frame` | `stats` supplied but is not a data frame | TODO(planner): bind to fixture |
+| `rotostats_error_missing_column` | `stats` missing a scored-category column or the volume column behind a scored rate stat | TODO(planner): bind to fixture |
+| `rotostats_error_wrong_column_type` | A scored category column in `stats` is not numeric | TODO(planner): bind to fixture |
+| `rotostats_error_invalid_parameter` | `pitcher_pool`, `batter_pool` or `weight_method` not in the allowed set; `category_weight` not a named numeric vector; `stats` or `config` missing without a `replacement` | TODO(planner): bind to fixture |
 | `cli_inform()` — unrestricted pool notice (no registered class) | `replacement = NULL`; pool is unrestricted | TODO(planner): bind to fixture |
-| `cli_warn()` — `weight_method` × `pitcher_pool = "combined"` interaction (no registered class) | `weight_method != "none"` AND `pitcher_pool = "combined"` | TODO(planner): bind to fixture |
-
-Notes:
-- `rotostats_error_stat_units_mismatch` and `rotostats_error_missing_replacement_attrs` are the only classes registered in `plans/error-messages.md` as thrown by `zaa()`. The remaining rows are candidates surfaced by the Parameter-semantics audit (Fix 1) and have not yet been registered; binding them here is deferred to the planner.
-- `cli_inform()` and `cli_warn()` sites have no registered warning class yet; registration in `plans/error-messages.md` is a prerequisite before a fixture binding can be meaningful.
+| `rotostats_warning_auto_weight_combined_pool` | `weight_method != "none"` AND `pitcher_pool = "combined"` AND no `category_weight` | TODO(planner): bind to fixture |
+| `rotostats_warning_unmatched_category_weight` | A name in `category_weight` matches no position or pool label | `tests/testthat/test-issue-53.R` |
+| `rotostats_warning_unrostered_in_pool` | `replacement` has no rostered flag, or a pool has fewer than two rostered players | `tests/testthat/test-issue-54.R` |
+| `rotostats_warning_missing_stat` | A player has no value for a stat their side scores | `tests/testthat/test-issue-52.R` |
+| `rotostats_warning_zero_playing_time` | A player has 0 or missing volume for a scored rate stat | TS-ZAA-12 in `tests/testthat/test-zaa.R` |
