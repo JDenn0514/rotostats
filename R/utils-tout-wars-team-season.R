@@ -173,19 +173,23 @@
 #' `round(ip * era / 9)` and H via per-player `round(ip * whip) - bb`. All
 #' reconstructions match Onroto's two-digit ERA / three-digit WHIP display.
 #'
-#' Rows with `ip == 0` are dropped before aggregation. These can occur when
-#' a position player's row appears in a pitcher CSV (a known scraper edge
-#' case affecting ~14 rows across 2010-2025); their non-pitching stats would
-#' otherwise corrupt the reconstructed `h_pit_eq`.
+#' Rows with `ip == 0` need care:
+#' - A position player's row in a pitcher CSV (a scraper edge case: 2 kept
+#'   rows across 2010-2025, both Ronald Guzman) carries batting stats, so it
+#'   is dropped. These rows are identified by `position`.
+#' - A real pitcher who faced batters without recording an out keeps their
+#'   walks. Their ER and H are not recoverable, because Onroto shows ERA and
+#'   WHIP as 0 at 0 IP, so both count as 0.
 #'
 #' @param df Tibble of pitcher rows.
 #' @return Tibble grouped by (year, league, team).
 #' @keywords internal
 #' @noRd
 .aggregate_team_pitching <- function(df) {
-  df <- df[df$ip > 0, , drop = FALSE]
+  df <- df[df$ip > 0 | df$position %in% .tw_pitcher_slots, , drop = FALSE]
   df$er_eq_row <- as.integer(round(df$ip * df$era / 9))
   df$h_eq_row  <- as.integer(round(df$ip * df$whip)) - df$bb
+  df$h_eq_row[df$ip == 0] <- 0L
   out <- dplyr::summarise(
     dplyr::group_by(df, .data$year, .data$league, .data$team),
     ip       = sum(.data$ip),

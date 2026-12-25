@@ -108,6 +108,7 @@ test_that(".aggregate_team_pitching sums IP and reconstructs ER/H/BB", {
   pit <- tibble::tibble(
     year = 2024L, league = "al", team = "Owner1",
     roster_section = "active",
+    position = "P",
     ip   = c(200.0, 150.0, 60.0),
     bb   = c( 50L,   40L,  20L),
     era  = c(3.60, 4.20, 5.00),
@@ -129,6 +130,7 @@ test_that(".aggregate_team_pitching drops ip=0 contamination rows", {
   pit <- tibble::tibble(
     year = 2024L, league = "al", team = "Owner1",
     roster_section = "active",
+    position = c("P", "P", "1B"),
     ip   = c(200.0, 150.0, 0.0),    # third row is non-pitcher contamination
     bb   = c( 50L,   40L, 42L),     # bb=42 from a position player
     era  = c(3.60, 4.20, 0.00),

@@ -5,19 +5,136 @@
 # rlang/tidyselect used inside dplyr verbs.
 utils::globalVariables(".data")
 
-# Aliases applied BEFORE tokenization. Map raw input -> canonical output.
+# Owner aliases: every spelling seen in the auction and standings sources ->
+# one canonical spelling (last name; partnerships as `A/B`, alphabetized).
+#
+# Keys are uppercase with single spaces, because the lookup uppercases first.
+# The table is explicit on purpose: a "last word of the name" rule would break
+# compound surnames and could merge two owners who share a last name. A new
+# owner spelling needs a new entry here; the owner-list test in
+# tests/testthat/test-issue-67.R fails until it has one.
+
+# Whole-string aliases, looked up BEFORE the string is split on `/`.
 .tw_owner_aliases <- c(
-  "Wolf and Colton" = "COLTON/WOLF",
-  "Van RIPER"       = "VANRIPER",
-  "VAN RIPER"       = "VANRIPER",
-  "VanRiper"        = "VANRIPER"
+  # Glenn Colton and Rick Wolf
+  "COLTON AND THE WOLFMAN"      = "COLTON/WOLF",
+  "COLTON AND WOLF"             = "COLTON/WOLF",
+  "COLTON WOLF"                 = "COLTON/WOLF",
+  "WOLF AND COLTON"             = "COLTON/WOLF",
+  "RICK/GLENN"                  = "COLTON/WOLF",
+  "GLENN/RICK"                  = "COLTON/WOLF",
+  # Other partnerships not written with `/`
+  "DOUG ANDERSON - MIKE CARTER" = "ANDERSON/CARTER",
+  "LENNY MELNICK & PAUL GRECO"  = "GRECO/MELNICK"
+)
+
+# Single-owner aliases, applied to each `/`-separated token.
+.tw_owner_token_aliases <- c(
+  # Typos and spelling variants of a last name
+  "CARDNER"       = "GARDNER",
+  "SHECHTER"      = "SCHECHTER",
+  "MIKE CARTER X" = "CARTER",
+  "VAN RIPER"     = "VANRIPER",
+  # First name + last name -> last name
+  "AL MELCHIOR"          = "MELCHIOR",
+  "ALAIN DE LEONARDIS"   = "DE LEONARDIS",
+  "ALEX CHAMBERLAIN"     = "CHAMBERLAIN",
+  "ANDY ANDRES"          = "ANDRES",
+  "ANDY BEHRENS"         = "BEHRENS",
+  "ARIEL COHEN"          = "COHEN",
+  "BRENDAN TUMA"         = "TUMA",
+  "BRENT HERSHEY"        = "HERSHEY",
+  "BRET SAYRE"           = "SAYRE",
+  "BRIAN FELDMAN"        = "FELDMAN",
+  "BRIAN WALTON"         = "WALTON",
+  "CHRIS BLESSING"       = "BLESSING",
+  "CHRIS LISS"           = "LISS",
+  "CJ KALTENBACH"        = "KALTENBACH",
+  "CORY SCHWARTZ"        = "SCHWARTZ",
+  "CRAIG MISH"           = "MISH",
+  "DAVE ADLER"           = "ADLER",
+  "DAVID GONOS"          = "GONOS",
+  "DEAN PETERSON"        = "PETERSON",
+  "DEREK CARTY"          = "CARTY",
+  "DEREK VAN RIPER"      = "VANRIPER",
+  "DEREK VANRIPER"       = "VANRIPER",
+  "DJ SHORT"             = "SHORT",
+  "DOUG ANDERSON"        = "ANDERSON",
+  "DOUG DENNIS"          = "DENNIS",
+  "ERIC KARABELL"        = "KARABELL",
+  "ERIC MACK"            = "MACK",
+  "ERIC SAMULSKI"        = "SAMULSKI",
+  "ERIK HALTERMAN"       = "HALTERMAN",
+  "FRANK STAMPFL"        = "STAMPFL",
+  "FRED ZINKIE"          = "ZINKIE",
+  "GARION THORNE"        = "THORNE",
+  "GENE MCCAFFREY"       = "MCCAFFREY",
+  "GLENN COLTON"         = "COLTON",
+  "GREY ALBRIGHT"        = "ALBRIGHT",
+  "HOWARD BENDER"        = "BENDER",
+  "IAN KAHN"             = "KAHN",
+  "JAKE CIELY"           = "CIELY",
+  "JASON COLLETTE"       = "COLLETTE",
+  "JASON GREY"           = "GREY",
+  "JEFF ERICKSON"        = "ERICKSON",
+  "JEFF WINICK"          = "WINICK",
+  "JEFF ZIMMERMAN"       = "ZIMMERMAN",
+  "JOE PISAPIA"          = "PISAPIA",
+  "JOE SHEEHAN"          = "SHEEHAN",
+  "JUSTIN MASON"         = "MASON",
+  "KELLY KIRBY"          = "KIRBY",
+  "KEV MAHSEREJIAN"      = "MAHSEREJIAN",
+  "LARRY SCHECHTER"      = "SCHECHTER",
+  "LAWR MICHAELS"        = "MICHAELS",
+  "LENNY MELNICK"        = "MELNICK",
+  "MATTHEW BERRY"        = "BERRY",
+  "MICHAEL RATHBURN"     = "RATHBURN",
+  "MICHAEL SIMIONE"      = "SIMIONE",
+  "MIKE CARTER"          = "CARTER",
+  "MIKE GIANELLA"        = "GIANELLA",
+  "MIKE PODHORZER"       = "PODHORZER",
+  "MIKE SIANO"           = "SIANO",
+  "NANDO DIFINO"         = "DIFINO",
+  "NATE RAVITZ"          = "RAVITZ",
+  "NICHOLAS MINNIX"      = "MINNIX",
+  "NICK POLLACK"         = "POLLACK",
+  "PATRICK DAVITT"       = "DAVITT",
+  "PAUL SINGMAN"         = "SINGMAN",
+  "PETER KREUTZER"       = "KREUTZER",
+  "PHIL HERTZ"           = "HERTZ",
+  "RAPHAEL RABE"         = "RABE",
+  "RAY FLOWERS"          = "FLOWERS",
+  "RAY GUILFOYLE"        = "GUILFOYLE",
+  "RICK GRAHAM"          = "GRAHAM",
+  "RICK WOLF"            = "WOLF",
+  "ROB LEIBOWITZ"        = "LEIBOWITZ",
+  "RON SHANDLER"         = "SHANDLER",
+  "RYAN BLOOMFIELD"      = "BLOOMFIELD",
+  "SCOTT CHU"            = "CHU",
+  "SCOTT ENGEL"          = "ENGEL",
+  "SCOTT PIANOWSKI"      = "PIANOWSKI",
+  "SCOTT SWANAY"         = "SWANAY",
+  "SCOTT WILDERMAN"      = "WILDERMAN",
+  "SETH TRACHTMAN"       = "TRACHTMAN",
+  "STEVE GARDNER"        = "GARDNER",
+  "STEVE MOYER"          = "MOYER",
+  "TAYLOR TARTER"        = "TARTER",
+  "TIM HEANEY"           = "HEANEY",
+  "TIM MCLEOD"           = "MCLEOD",
+  "TIM PRIOR"            = "PRIOR",
+  "TODD ZOLA"            = "ZOLA",
+  "TRISTAN COCKCROFT"    = "COCKCROFT",
+  "TRISTAN H. COCKCROFT" = "COCKCROFT",
+  "VLAD SEDLER"          = "SEDLER",
+  "ZACH STEINHORN"       = "STEINHORN"
 )
 
 #' Canonicalize a Tout Wars team-owner string.
 #'
-#' Trim whitespace, apply aliases, then split on `/`, uppercase tokens,
-#' alphabetize, rejoin. Deterministic - `WOLF/COLTON` and `COLTON/WOLF` both
-#' collapse to `COLTON/WOLF`.
+#' Collapse whitespace and uppercase, apply whole-string aliases, then split
+#' on `/`, apply per-owner aliases, alphabetize and rejoin. Deterministic -
+#' `WOLF/COLTON`, `COLTON/WOLF` and `Glenn Colton/Rick Wolf` all collapse to
+#' `COLTON/WOLF`. A name with no alias is returned uppercased.
 #'
 #' @param x A length-1 character vector.
 #' @return Length-1 canonicalized character vector.
@@ -30,12 +147,13 @@ utils::globalVariables(".data")
       class = "rotostats_error_owner_blank"
     )
   }
-  x <- trimws(x)
+  x <- toupper(gsub("\\s+", " ", trimws(x)))
   if (x %in% names(.tw_owner_aliases)) {
     return(unname(.tw_owner_aliases[x]))
   }
-  tokens <- strsplit(x, "/", fixed = TRUE)[[1]]
-  tokens <- toupper(trimws(tokens))
+  tokens <- trimws(strsplit(x, "/", fixed = TRUE)[[1]])
+  has_alias <- tokens %in% names(.tw_owner_token_aliases)
+  tokens[has_alias] <- unname(.tw_owner_token_aliases[tokens[has_alias]])
   paste(sort(tokens), collapse = "/")
 }
 
@@ -78,6 +196,35 @@ utils::globalVariables(".data")
 #' @noRd
 .derive_player_type <- function(position_slot) {
   ifelse(position_slot %in% .tw_pitcher_slots, "pitcher", "batter")
+}
+
+#' Parse auction price cells to non-negative integers.
+#'
+#' Shared by every parser. Trims whitespace, strips one leading `$` (2025-mixed
+#' writes prices as `"$9"`), and aborts on anything that is not a whole,
+#' non-negative number of dollars. The text is checked before coercion because
+#' `as.integer("9.5")` silently returns 9.
+#'
+#' @param x Character vector of price cells.
+#' @param path Source path (for error message).
+#' @return Integer vector, same length as `x`.
+#' @keywords internal
+#' @noRd
+.parse_tw_price <- function(x, path) {
+  cleaned <- sub("^\\$\\s*", "", trimws(x))
+  is_whole <- grepl("^[0-9]+(\\.0*)?$", cleaned)
+  price <- rep(NA_integer_, length(cleaned))
+  # Overflow becomes NA and is reported below.
+  price[is_whole] <- suppressWarnings(as.integer(cleaned[is_whole]))
+  if (anyNA(price)) {
+    bad <- x[is.na(price)]
+    cli::cli_abort(
+      c("Non-integer or negative prices in {.file {path}}.",
+        "i" = "Offending values: {.val {bad}}."),
+      class = "rotostats_error_auction_price"
+    )
+  }
+  price
 }
 
 #' Parse a standard-layout Tout Wars auction CSV.
@@ -226,20 +373,7 @@ utils::globalVariables(".data")
     long <- long[!empty_price, , drop = FALSE]
   }
 
-  # Strip leading "$" on prices (2025-mixed formats prices as "$9").
-  long$price_chr <- sub("^\\$", "", trimws(long$price_chr))
-
-  # Coerce price to non-negative integer.
-  price_int <- suppressWarnings(as.integer(long$price_chr))
-  if (any(is.na(price_int)) || any(price_int < 0)) {
-    bad <- long$price_chr[is.na(price_int) | (price_int < 0)]
-    cli::cli_abort(
-      c("Non-integer or negative prices in {.file {path}}.",
-        "i" = "Offending values: {.val {bad}}."),
-      class = "rotostats_error_auction_price"
-    )
-  }
-  long$price <- price_int
+  long$price <- .parse_tw_price(long$price_chr, path)
   long$price_chr <- NULL
 
   long$position_slot <- trimws(long$position_slot)
@@ -387,16 +521,7 @@ utils::globalVariables(".data")
   long <- dplyr::filter(long, !is.na(.data$player_name) & nzchar(trimws(.data$player_name)))
   long$player_name <- trimws(long$player_name)
 
-  price_int <- suppressWarnings(as.integer(long$price_chr))
-  if (any(is.na(price_int)) || any(price_int < 0)) {
-    bad <- long$price_chr[is.na(price_int) | (price_int < 0)]
-    cli::cli_abort(
-      c("Non-integer or negative prices in {.file {path}}.",
-        "i" = "Offending values: {.val {bad}}."),
-      class = "rotostats_error_auction_price"
-    )
-  }
-  long$price <- price_int
+  long$price <- .parse_tw_price(long$price_chr, path)
   long$price_chr <- NULL
 
   .validate_tw_position_slots(long$position_slot, path)
@@ -494,16 +619,7 @@ utils::globalVariables(".data")
   long <- dplyr::filter(long, !is.na(.data$player_name) & nzchar(trimws(.data$player_name)))
   long$player_name <- trimws(long$player_name)
 
-  price_int <- suppressWarnings(as.integer(long$price_chr))
-  if (any(is.na(price_int)) || any(price_int < 0)) {
-    bad <- long$price_chr[is.na(price_int) | (price_int < 0)]
-    cli::cli_abort(
-      c("Non-integer or negative prices in {.file {path}}.",
-        "i" = "Offending values: {.val {bad}}."),
-      class = "rotostats_error_auction_price"
-    )
-  }
-  long$price <- price_int
+  long$price <- .parse_tw_price(long$price_chr, path)
   long$price_chr <- NULL
 
   long$position_slot <- trimws(long$position_slot)
@@ -603,16 +719,7 @@ utils::globalVariables(".data")
     long <- long[!empty_price, , drop = FALSE]
   }
 
-  price_int <- suppressWarnings(as.integer(long$price_chr))
-  if (any(is.na(price_int)) || any(price_int < 0)) {
-    bad <- long$price_chr[is.na(price_int) | (price_int < 0)]
-    cli::cli_abort(
-      c("Non-integer or negative prices in {.file {path}}.",
-        "i" = "Offending values: {.val {bad}}."),
-      class = "rotostats_error_auction_price"
-    )
-  }
-  long$price <- price_int
+  long$price <- .parse_tw_price(long$price_chr, path)
   long$price_chr <- NULL
 
   long$position_slot <- trimws(long$position_slot)
