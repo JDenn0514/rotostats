@@ -114,10 +114,10 @@ No player-level loop is used; computation is fully vectorized.
 With \code{rate_conversion = "blended_pool"} and
 \code{pool_baseline = "projection_pool"} (the defaults), rate-stat SGP is
 computed via the \emph{blended-pool} marginal-contribution formula. Supported
-linear rate stats are defined by the formula registry exposed via
-\code{\link[=rate_stat_formulas]{rate_stat_formulas()}}: ERA, WHIP, AVG, FIP, xFIP, SIERA, xERA, K/9,
-BB/9, and HR/9 are built in, and users can supply a custom registry via
-the \code{rate_stat_formulas} argument (see below).
+rate stats are defined by the formula registry exposed via
+\code{\link[=rate_stat_formulas]{rate_stat_formulas()}}, and users can supply a custom registry via the
+\code{rate_stat_formulas} argument (see below). A scored rate stat with no
+registry entry is an error; it is never divided like a counting stat.
 
 Pool constants are derived once from the top-\code{pool_size_p} pitchers (for
 entries with \code{pool_type = "pitcher"}) or top-\code{pool_size_b} batters (for
@@ -145,8 +145,15 @@ is:
 
 \code{baseline_c} is the weighted mean of \code{league_history$team_season[[c]]}
 using \code{team_season[[f$denominator_col]]} as weights, computed from the
-most recent non-excluded year. A \code{cli_inform()} message names the year
-used. The direction flag encodes whether higher or lower rate values
+most recent year in \code{league_history} that \code{denominators} did not exclude
+(the \code{exclude_years} argument of \code{\link[=sgp_denominators]{sgp_denominators()}}, 2020 by default). A
+\code{cli_inform()} message names the year used.
+
+For stats scored on both sides, such as \verb{K\%_BATTER} and \verb{K\%_PITCHER}, the
+history column named after the category is used when present, otherwise the
+bare column (\verb{K\%}). Scoring both sides needs both side-specific columns.
+
+The direction flag encodes whether higher or lower rate values
 help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 \code{"inverse"}; AVG and K/9 are \code{"standard"}).
 

@@ -99,6 +99,20 @@ RATE_STAT_FORMULAS <- list(
     direction = "standard",
     pool_type = "batter"
   ),
+  WOBA = list(
+    denominator_col = "PA",
+    scale = 1,
+    numerator_fn = function(rate, denom) rate * denom,
+    direction = "standard",
+    pool_type = "batter"
+  ),
+  BABIP = list(
+    denominator_col = "AB",
+    scale = 1,
+    numerator_fn = function(rate, denom) rate * denom,
+    direction = "standard",
+    pool_type = "batter"
+  ),
   OPS = list(
     components = list(
       OBP = list(
@@ -182,6 +196,15 @@ RATE_STAT_FORMULAS <- list(
   )
 )
 
+# Rate stats with no built-in formula, listed so that sgp() rejects them instead
+# of dividing them like counting stats. .is_known_rate_stat() adds the ones it
+# can recognize by name (K%, LOB%, H/9).
+#' @noRd
+RATE_STATS_WITHOUT_FORMULA <- c(
+  "ISO", "XBA", "XSLG", "XOBP", "XWOBA", "K/BB", "BB/K", "GB/FB", "HR/FB",
+  "WRC+", "WRC_PLUS", "OPS+", "ERA+", "ERA-", "FIP-", "XFIP-"
+)
+
 # ---------------------------------------------------------------------------
 # Exported function: rate_stat_formulas()
 # ---------------------------------------------------------------------------
@@ -191,7 +214,7 @@ RATE_STAT_FORMULAS <- list(
 #' @description
 #' Returns the named list of blended-pool formula descriptors consumed by
 #' [sgp()] for linear rate stats. Each entry describes how to turn a player's
-#' per-IP (or per-AB) rate into a poolable numerator, how to blend the player
+#' per-IP, per-AB or per-PA rate into a poolable numerator, how to blend the player
 #' into the team pool, and which direction (higher-is-better vs lower-is-
 #' better) the resulting SGP takes.
 #'
@@ -205,7 +228,7 @@ RATE_STAT_FORMULAS <- list(
 #'   \item{`scale`}{Numeric scalar. Multiplicative factor applied when
 #'     recomposing the blended rate from the summed numerator and summed
 #'     denominator. For ERA and the per-9 stats the scale is `9`; for WHIP,
-#'     AVG, FIP, xFIP, SIERA, and xERA the scale is `1`.}
+#'     AVG, FIP, xFIP, SIERA, xERA, wOBA, and BABIP the scale is `1`.}
 #'   \item{`numerator_fn`}{Function `function(rate, denom) -> numeric`.
 #'     Turns a player's rate and playing-time values into the poolable
 #'     numerator (e.g., `ER = ERA * IP / 9`).}
@@ -219,6 +242,15 @@ RATE_STAT_FORMULAS <- list(
 #'     by descending AB or the entry's `denominator_col`). The pool holds only
 #'     players on that side.}
 #' }
+#'
+#' `source_col` is optional: the projection column to read when it is not named
+#' after the category (e.g., `"K%"` for `K%_BATTER`). OPS has `components`, one
+#' entry each for OBP and SLG, and `combine` in place of the first three fields.
+#' Column names are matched in any letter case.
+#'
+#' wOBA is weighted by PA and BABIP by AB, as in [rate_stat_denominators()].
+#' Both are close to, but not exactly, the stat's own denominator. The built-in
+#' entries for both are for batters.
 #'
 #' Pass a list of the same shape as `rate_stat_formulas` to [sgp()] to
 #' **fully replace** the default registry (for instance to add a custom
@@ -284,7 +316,23 @@ rate_stat_formulas <- function() {
   }
 
   names(rsf) <- toupper(names(rsf))
-  rsf
+  lapply(rsf, .uppercase_formula_cols)
+}
+
+# Projection and history column names are uppercased before lookup, so the
+# column names in a registry entry must be too.
+#' @noRd
+.uppercase_formula_cols <- function(entry) {
+  for (field in intersect(c("source_col", "denominator_col"), names(entry))) {
+    if (is.character(entry[[field]])) {
+      entry[[field]] <- toupper(entry[[field]])
+    }
+  }
+  if (!is.null(entry$components)) {
+    names(entry$components) <- toupper(names(entry$components))
+    entry$components <- lapply(entry$components, .uppercase_formula_cols)
+  }
+  entry
 }
 
 #' @noRd
@@ -404,4 +452,15 @@ rate_stat_formulas <- function() {
     return(entry$source_col)
   }
   cat
+}
+
+# Whether each uppercase category name is a rate stat, with or without a formula.
+#' @noRd
+.is_known_rate_stat <- function(cats) {
+  known <- c(
+    names(RATE_STAT_FORMULAS),
+    names(.rate_volume_cols(toupper(names(RATE_STAT_DENOMINATORS)), "batter")),
+    RATE_STATS_WITHOUT_FORMULA
+  )
+  cats %in% known | grepl("%|/9$", cats)
 }
