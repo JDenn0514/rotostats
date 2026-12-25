@@ -5,14 +5,48 @@
 #
 # Internal helpers (not exported):
 #   .pop_sd()          — population SD (denominator n)
+#   .warn_missing_stats() — one warning for all scored stats with gaps
 
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
 
+# Population SD of the non-missing values; NA when there are none.
 #' @noRd
 .pop_sd <- function(x) {
+  x <- x[!is.na(x)]
+  if (length(x) == 0L) {
+    return(NA_real_)
+  }
   sqrt(mean((x - mean(x))^2))
+}
+
+# Warn once about players without a value for a stat their side scores.
+#
+# `n_missing` is a list keyed by side; each element is a named integer vector,
+# category -> number of players missing it.
+#' @noRd
+.warn_missing_stats <- function(n_missing, call) {
+  lines <- unlist(lapply(names(n_missing), function(side) {
+    n <- n_missing[[side]]
+    n <- n[n > 0L]
+    sprintf(
+      "{.val %s}: %d %s%s", names(n), n, side, ifelse(n == 1L, "", "s")
+    )
+  }))
+  if (length(lines) == 0L) {
+    return(invisible())
+  }
+  cli::cli_warn(
+    c(
+      "Some players are missing a scored stat.",
+      stats::setNames(lines, rep("*", length(lines))),
+      "i" = "Their z-score in that category is NA, and pool means and SDs skip them.",
+      "i" = "Use 0 instead of NA if the player is projected for none."
+    ),
+    class = "rotostats_warning_missing_stat",
+    call = call
+  )
 }
 
 # ---------------------------------------------------------------------------
@@ -37,6 +71,19 @@
 #'
 #' Lower-is-better categories are negated so that positive z = positive
 #' standings contribution (see Sign convention).
+#'
+#' @section Missing stats:
+#' A player whose value for a scored category is missing (`NA`, `NaN` or
+#' infinite) gets `NA` in that category and is left out of the pool's mean and
+#' SD. One `rotostats_warning_missing_stat` warning lists each affected category
+#' and how many players are missing it. Players without playing time are
+#' reported by `rotostats_warning_zero_playing_time` instead. Use 0, not `NA`,
+#' for a counting stat the player is projected not to earn, such as a starter's
+#' saves.
+#'
+#' When every player in a pool has the same value, or only one has a value,
+#' those players get 0. When nobody in a pool has a value, the category is `NA`
+#' for the whole pool.
 #'
 #' @param stats A data frame of full-season projected or actual statistics.
 #'   Must include all `config$categories` columns and, when ERA, WHIP, or AVG
@@ -530,6 +577,12 @@ zaa <- function(
   # Get unique pool labels
   unique_pools <- unique(pool_labels)
 
+  # Players missing each scored stat, summed over the side's pools
+  n_missing <- lapply(
+    list(batter = batting_categories, pitcher = pitcher_categories),
+    function(cats) stats::setNames(integer(length(cats)), cats)
+  )
+
   for (pool_lbl in unique_pools) {
     pool_rows <- which(pool_labels == pool_lbl)
     pool_data <- working_stats[pool_rows, , drop = FALSE]
@@ -558,18 +611,21 @@ zaa <- function(
       # Volume column for rate stats; NA for counting stats.
       denom_col_upper <- unname(rate_vols[[side_key]][cat_upper_i])
       cat_values <- pool_data[[col_name]]
+      cat_values[!is.finite(cat_values)] <- NA_real_
       is_inverse <- cat_upper_i %in% inverse_cats
+
+      # Pool statistics come from the players who have the stat
+      no_stat <- is.na(cat_values)
+      mean_c <- if (all(no_stat)) NA_real_ else mean(cat_values[!no_stat])
+      sd_c <- .pop_sd(cat_values)
 
       if (!is.na(denom_col_upper)) {
         # ------------------------------------------------------------------
         # Step 2a — Rate stat: raw z-score (unweighted)
         # ------------------------------------------------------------------
-        mean_c <- mean(cat_values)
-        sd_c <- .pop_sd(cat_values)
-
-        # Guard: SD = 0, NA — all players identical; set z-scores to 0
-        if (isTRUE(sd_c == 0) || is.na(sd_c)) {
-          z_raw <- rep(0, n_pool)
+        # Constant (0) or entirely missing (NA) category: no spread to score
+        if (is.na(sd_c) || sd_c == 0) {
+          z_raw <- ifelse(no_stat, NA_real_, 0)
         } else {
           if (is_inverse) {
             # Lower is better: negate so positive z = positive standings
@@ -609,19 +665,16 @@ zaa <- function(
 
         # Set z_raw to NA for zero-volume players (NA propagates through z_vol)
         z_raw[zero_vol] <- NA_real_
+        # The warning above already covers players without volume
+        no_stat <- no_stat & !zero_vol
 
         # Volume-weight
         z_vol <- z_raw * denom_values
 
         # Re-standardize: population SD of non-NA volume-weighted z-scores
-        z_vol_valid <- z_vol[!is.na(z_vol)]
-        if (length(z_vol_valid) < 2L) {
-          sd_vol_c <- if (length(z_vol_valid) == 1L) 0 else NA_real_
-        } else {
-          sd_vol_c <- .pop_sd(z_vol_valid)
-        }
+        sd_vol_c <- .pop_sd(z_vol)
 
-        if (is.na(sd_vol_c) || isTRUE(sd_vol_c == 0)) {
+        if (is.na(sd_vol_c) || sd_vol_c == 0) {
           # Cannot re-standardize: 0 for non-NA entries, NA preserved
           final_z <- ifelse(is.na(z_vol), NA_real_, 0)
         } else {
@@ -636,12 +689,9 @@ zaa <- function(
         # ------------------------------------------------------------------
         # Step 2 — Counting stat: unweighted z-score
         # ------------------------------------------------------------------
-        mean_c <- mean(cat_values)
-        sd_c <- .pop_sd(cat_values)
-
-        if (isTRUE(sd_c == 0) || is.na(sd_c)) {
-          # All identical (e.g., all zeros): z-score = 0
-          zaa_matrix[pool_rows, zaa_col] <- 0
+        if (is.na(sd_c) || sd_c == 0) {
+          # Constant (e.g. all zeros) or entirely missing category
+          zaa_matrix[pool_rows, zaa_col] <- ifelse(no_stat, NA_real_, 0)
         } else {
           z <- (cat_values - mean_c) / sd_c
           # Lower is better: negate so positive z = positive standings
@@ -651,6 +701,8 @@ zaa <- function(
         # sd_vol intentionally absent for counting stats
         dist_entry <- list(mean = mean_c, sd = sd_c)
       }
+
+      n_missing[[side_key]][cat] <- n_missing[[side_key]][cat] + sum(no_stat)
 
       # Store in distribution with correct schema. Outer key is the side
       # (`batter` / `pitcher`); inner shape preserves the legacy
@@ -675,6 +727,8 @@ zaa <- function(
     }
   }
 
+  .warn_missing_stats(n_missing, call = rlang::caller_env())
+
   # ---------------------------------------------------------------------------
   # Step 3 — Sum across all scored categories (total_zaa)
   # ---------------------------------------------------------------------------
@@ -682,7 +736,7 @@ zaa <- function(
   # na.rm = TRUE: cross-side NAs (e.g. zaa_HR for a pitcher row, zaa_K for a
   # batter row) contribute 0 instead of propagating to total_zaa, so each
   # side's intra-side total stays well-defined. NAs from same-side reasons
-  # (e.g. zero playing time on a rate stat) still fall under na.rm = TRUE
+  # (a missing stat, or zero playing time) still fall under na.rm = TRUE
   # here; consumers that want strict propagation can recompute from the
   # per-cat columns.
   total_zaa <- rowSums(zaa_matrix, na.rm = TRUE)

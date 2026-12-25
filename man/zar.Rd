@@ -75,6 +75,16 @@ pool in \code{\link[=zaa]{zaa()}}; it does NOT affect replacement player identif
 \details{
 Z-Scores Above Replacement
 }
+\section{Missing stats}{
+
+As in \code{\link[=zaa]{zaa()}}, a player missing a scored stat gets \code{NA} in that
+category, is left out of the pool's mean and SD, and is counted in a
+\code{rotostats_warning_missing_stat} warning. A category that is constant
+within a pool is 0 for the players who have it, and one that is missing for
+the whole pool is \code{NA}. A category is also \code{NA} for every player at
+a position whose replacement line has no value for it.
+}
+
 \section{Sign convention}{
 
 Lower-is-better categories, rate or counting, are negated as in \code{\link[=zaa]{zaa()}}: the

@@ -32,6 +32,14 @@
 #' \code{pitcher_pool}. \code{pitcher_pool} controls the z-score normalization
 #' pool in [zaa()]; it does NOT affect replacement player identification.
 #'
+#' @section Missing stats:
+#' As in [zaa()], a player missing a scored stat gets \code{NA} in that
+#' category, is left out of the pool's mean and SD, and is counted in a
+#' \code{rotostats_warning_missing_stat} warning. A category that is constant
+#' within a pool is 0 for the players who have it, and one that is missing for
+#' the whole pool is \code{NA}. A category is also \code{NA} for every player at
+#' a position whose replacement line has no value for it.
+#'
 #' @param replacement A \code{replacement_level} output object produced by
 #'   [replacement_level()]. Must carry \code{attr(., "projections")} and
 #'   \code{attr(., "config")} as non-NULL attributes. Must NOT have been
@@ -271,6 +279,11 @@ zar <- function(
         next
       }
       repl_c <- repl_row[[repl_stat_col[1L]]]
+
+      # No replacement value: no baseline, so the category stays NA
+      if (is.na(repl_c)) {
+        next
+      }
 
       if (
         is.null(dist_entry) ||
