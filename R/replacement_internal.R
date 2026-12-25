@@ -920,11 +920,44 @@ compute_replacement_stat_line <- function(
 
 # ---------------------------------------------------------------------------
 
+# rate_contribution()
+# Volume-weighted contribution of one rate stat: (rate - baseline) x volume,
+# e.g. (ERA - replacement ERA) x IP. The sign is the raw one; callers negate
+# lower-is-better categories.
+#
+# Args:
+#   rate       numeric vector, one value per player
+#   volume     numeric vector, the stat's volume (IP, AB, ...) per player
+#   baseline   numeric vector of replacement rates per player, or NULL on pass 1.
+#              Where it is NULL or NA, the pool's volume-weighted mean rate is used
+#   in_pool    integer indices of the players in the ranking pool
+#
+# Returns: numeric vector. 0 for players with no volume (zero or missing); NA
+# for players with volume but no rate.
+
+#' @noRd
+rate_contribution <- function(rate, volume, baseline, in_pool) {
+  volume[is.na(volume)] <- 0
+  counted <- in_pool[!is.na(rate[in_pool]) & volume[in_pool] > 0]
+  pool_rate <- sum(rate[counted] * volume[counted]) / sum(volume[counted])
+
+  if (is.null(baseline)) {
+    baseline <- rep(NA_real_, length(rate))
+  }
+  baseline[is.na(baseline)] <- pool_rate
+
+  ifelse(volume > 0, (rate - baseline) * volume, 0)
+}
+
+# ---------------------------------------------------------------------------
+
 # compute_pool_zscores()
 # Compute z-scores within the unified batter or pitcher pool.
 #
 # Pool is sized to pool_size + K players.  Z-scores are computed within the
 # unified pool — not per position — to avoid SD compression at thin positions.
+# Counting stats are z-scored as they are, rate stats as volume-weighted
+# contributions (see rate_contribution()).
 #
 # Args:
 #   projections   data.frame (uppercase column names)
@@ -933,8 +966,13 @@ compute_replacement_stat_line <- function(
 #   K             integer — band half-width
 #   order_col     character — column to order pool by initially
 #   inverse_cats  character vector — lower-is-better categories (negated)
+#   rate_vols     named character vector — rate stat -> volume column
+#   repl_rates    data.frame aligned with the rows of `projections` holding each
+#                 player's replacement line, or NULL on pass 1
 #
-# Returns: numeric vector of composite z-scores, length = nrow(projections)
+# Returns: numeric vector of composite z-scores, length = nrow(projections).
+# 0 for every player when no category is scored; NA for a player who has no
+# value in any scored category.
 
 #' @noRd
 compute_pool_zscores <- function(
@@ -943,9 +981,14 @@ compute_pool_zscores <- function(
   scored_cats,
   K,
   order_col,
-  inverse_cats
+  inverse_cats,
+  rate_vols,
+  repl_rates = NULL
 ) {
   n <- nrow(projections)
+  if (length(scored_cats) == 0L) {
+    return(rep(0, n))
+  }
   extended_pool <- min(n, pool_size + K)
 
   order_vals <- if (order_col %in% names(projections)) {
@@ -956,8 +999,6 @@ compute_pool_zscores <- function(
   pool_order <- order(order_vals, decreasing = TRUE)
   in_pool <- pool_order[seq_len(extended_pool)]
 
-  pool_df <- projections[in_pool, , drop = FALSE]
-
   z_matrix <- matrix(0.0, nrow = n, ncol = length(scored_cats))
   colnames(z_matrix) <- scored_cats
 
@@ -965,14 +1006,23 @@ compute_pool_zscores <- function(
     if (!cat %in% names(projections)) {
       next
     }
-    pool_vals <- pool_df[[cat]]
+    all_vals <- projections[[cat]]
+    if (cat %in% names(rate_vols)) {
+      all_vals <- rate_contribution(
+        rate = all_vals,
+        volume = projections[[rate_vols[[cat]]]],
+        baseline = repl_rates[[cat]],
+        in_pool = in_pool
+      )
+    }
+
+    pool_vals <- all_vals[in_pool]
     mu <- mean(pool_vals, na.rm = TRUE)
     sg <- stats::sd(pool_vals, na.rm = TRUE)
     if (is.na(sg) || sg == 0) {
       sg <- 1.0
     }
 
-    all_vals <- projections[[cat]]
     z <- (all_vals - mu) / sg
 
     if (cat %in% inverse_cats) {
@@ -982,7 +1032,9 @@ compute_pool_zscores <- function(
     z_matrix[, cat] <- z
   }
 
-  rowMeans(z_matrix, na.rm = TRUE)
+  composite <- rowMeans(z_matrix, na.rm = TRUE)
+  composite[is.nan(composite)] <- NA_real_
+  composite
 }
 
 # ---------------------------------------------------------------------------

@@ -79,7 +79,11 @@ how scarcity premiums are computed.}
 \code{positional_adjustment_method = "posblend"}.}
 
 \item{boundary_rate_method}{Character scalar.  \code{"raw_ip"} (default) —
-IP-weighted rate-stat contributions independent of league depth; or
+rate stats are ranked by volume-weighted contribution, such as
+\verb{(replacement ERA - ERA) * IP} or \verb{(AVG - replacement AVG) * AB}, so a
+great rate over a few innings counts for little.  The first pass measures
+against the pool's average rate; later passes measure against the first
+pass's replacement rate at the player's position.  Or
 \code{"sgp_pool"} — pool-marginal method (requires \code{sgp_denominators}
 calibrated with \code{rate_conversion = "blended_pool"}).}
 
