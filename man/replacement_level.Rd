@@ -55,15 +55,19 @@ for pitcher rows.}
 
 \item{config}{A \code{league_config} object from \code{league_config()}.  Categories in
 its \code{inverse_categories} (else \code{\link[=inverse_categories]{inverse_categories()}}) count as
-lower-is-better when players are ranked and assigned positions.}
+lower-is-better when players are ranked and assigned positions, and in
+positional adjustments.  When \code{pitcher_slots} is a single number, it is
+split into SP and RP slots by \code{replacement_params$sp_rp_split_default}
+(60\% SP, rounded to whole slots, and the rest RP: 9 gives 5 SP and 4 RP).}
 
 \item{sort_by}{Character scalar.  \code{"zscore"} (default) — composite z-score
 across projected stats; or \code{"sgp"} — total SGP from \code{sgp()}.  When
 \code{sort_by = "sgp"}, \code{sgp_denominators} is required.}
 
 \item{sgp_denominators}{An \code{sgp_denominators} S3 object from
-\code{sgp_denominators()}.  Required when \code{sort_by = "sgp"}.  Also used
-when \code{boundary_rate_method = "sgp_pool"}.}
+\code{sgp_denominators()}.  Required when \code{sort_by = "sgp"}, and when
+\code{positional_adjustment_method = "sgp"}, where it must cover every scored
+category.  Also used when \code{boundary_rate_method = "sgp_pool"}.}
 
 \item{boundary_method}{Character scalar.  \code{"head_count"} (default) —
 boundary at \verb{n_teams × roster_slots[pos]}; or \code{"playing_time"} —
@@ -77,10 +81,12 @@ z-scores (requires \code{league_history}).}
 
 \item{positional_adjustment_method}{Character scalar.
 \code{"fvarz"} (default), \code{"sgp"}, \code{"dollar"}, or \code{"posblend"}.  Controls
-how scarcity premiums are computed.}
+how scarcity premiums are computed; see the section on positional
+adjustments.}
 
 \item{pos_weight}{Numeric in \verb{[0, 1]} or \code{NULL}.  Required when
-\code{positional_adjustment_method = "posblend"}.}
+\code{positional_adjustment_method = "posblend"}.  0 compares positions with
+their slot-weighted average, 1 with their unweighted average.}
 
 \item{boundary_rate_method}{Character scalar.  \code{"raw_ip"} (default) —
 rate stats are ranked by volume-weighted contribution, such as
@@ -112,7 +118,8 @@ and playing time to full-season baselines (batters 600 PA, or 550 AB when
 volume columns on a line are scaled by the same factor; rate stats do not
 change.  Batters need an \code{AB} or \code{PA} column.  Only \code{replacement_stats} is
 normalized, not the projections, so the result can't be used with \code{\link[=zaa]{zaa()}},
-\code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}} or \code{\link[=par]{par()}}.  Default \code{FALSE}.}
+\code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}} or \code{\link[=par]{par()}}.  \code{positional_adjustments} are the same as with
+\code{FALSE}.  Default \code{FALSE}.}
 
 \item{band_width}{Integer or \code{NULL}.  Band half-width K.  Overrides
 \code{replacement_params$band_width_K} when non-NULL.}
@@ -171,8 +178,8 @@ rate stats (\code{IP} for pitcher rows; \code{AB}, \code{PA}, \code{TBF}, \code{
 needed; see \code{\link[=rate_stat_denominators]{rate_stat_denominators()}}), \code{OBP} and \code{SLG} when \code{OPS}
 is scored, \code{n_band_players}, \code{cliff_detected}.}
 \item{\code{positional_adjustments}}{Named numeric vector of scarcity
-premiums by position, or \code{NULL} on pass 1 when
-\code{positional_adjustment_method = "sgp"}.}
+premiums by position; positive means scarce.  \code{NULL} when
+\code{positional_adjustment_method = "sgp"} and \code{max_iter = 1}.}
 \item{\code{cliff_metric}}{data.frame — one row per position with columns
 \code{position}, \code{cliff_detected}, \code{cliff_location}, \code{cliff_magnitude},
 \code{swingman}, \code{n_band_players}.  With the players below the boundary
@@ -252,6 +259,40 @@ the band's range.}
 boundary player is in the better group and someone below the boundary is
 in the worse one.  There is no minimum gap, so it reports cliffs often.}
 }
+}
+
+\section{Positional adjustments}{
+
+A positional adjustment (scarcity premium) says how much worse the replacement
+player at a position is than the average replacement player on the same side.
+\strong{Positive always means scarce, with every method}; for a lower-is-better
+category, a higher replacement value is worse.  The adjustments are
+informational: \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}} and \code{\link[=dollar_values]{dollar_values()}} do not use them.
+
+Each category's gap is put on a common scale, and the premium is the mean over
+the categories.  The methods differ in the scale:
+\describe{
+\item{\code{"fvarz"}}{Standard deviations of the ranking pool.  Rate stats count
+as rate times playing time, as when players are ranked.}
+\item{\code{"posblend"}}{As \code{"fvarz"}, but the average that positions are compared
+with depends on \code{pos_weight}.  It only affects SP, RP and, with
+\code{catcher_adjustment_method = "split_pool"}, C: for the other positions the
+shift to a zero sum cancels it.}
+\item{\code{"dollar"}}{The \code{"fvarz"} premium times the average budget per slot:
+a team's batter budget over its batter slots (combo slots such as UTIL not
+counted), or its pitcher budget over its pitcher slots.  The number of
+teams doesn't matter.}
+\item{\code{"sgp"}}{Standings points, from \code{sgp_denominators}.  A rate stat counts
+by how much it moves the team's rate, as in \code{\link[=sgp]{sgp()}}.}
+}
+Batter premiums are shifted so that they sum to zero over the roster slots.
+
+A category without a replacement value at a position (see the section on
+missing stats) is left out of that position's mean and of the average the
+other positions are compared with.  A position without any value gets 0 before
+the shift.  With \code{normalize_to_season = TRUE} the adjustments still come from
+the raw lines: the standard deviations and SGP denominators are in raw units,
+and less playing time at a position is part of its scarcity.
 }
 
 \examples{

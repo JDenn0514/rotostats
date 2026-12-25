@@ -65,11 +65,45 @@ format_replacement_output <- function(
 
 # ---------------------------------------------------------------------------
 
-# compute_positional_adjustments()
-# Compute scarcity premiums (positional adjustments) for each position.
+# .pitcher_slots_by_role()
+# SP and RP slots per team. A single total is split by `split`, rounded to whole
+# SP slots, with the rest going to RP. Everything in replacement_level() that
+# needs the two numbers uses this.
 #
-# Returns a named numeric vector indexed by position name, or NULL when
-# positional_adjustment_method = "sgp" and pass_number == 1L.
+# Args:
+#   pitcher_slots  `pitcher_slots` of a league_config: a total, or named SP / RP
+#   split          named numeric, share of SP and RP slots
+#
+# Returns: named vector; `pitcher_slots` itself when it already has names
+
+#' @noRd
+.pitcher_slots_by_role <- function(
+  pitcher_slots,
+  split = default_replacement_params$sp_rp_split_default
+) {
+  if (!is.null(names(pitcher_slots))) {
+    return(pitcher_slots)
+  }
+  stopifnot(length(pitcher_slots) == 1L)
+  n_sp <- as.integer(round(pitcher_slots * split[["SP"]]))
+  c(SP = n_sp, RP = as.integer(pitcher_slots) - n_sp)
+}
+
+# ---------------------------------------------------------------------------
+
+# compute_positional_adjustments()
+# Scarcity premium of each position: how much worse its replacement line is than
+# the average replacement line on the same side. Positive always means scarce.
+#
+# In each category the gap between the two lines is signed so that a worse line
+# is positive, put on a common scale, and averaged over the categories the
+# position has a value for. The methods differ only in the scale and the average:
+#   "fvarz"     standard deviations (`scales`); slot-weighted average line
+#   "posblend"  as "fvarz", but `pos_weight` moves the average line from the
+#               slot-weighted to the unweighted mean of the positions
+#   "dollar"    "fvarz" times the budget per slot on that side
+#   "sgp"       standings points
+# Batter premiums are then shifted so that they sum to zero over roster slots.
 #
 # Args:
 #   replacement_stats              data.frame with column `position` and stat columns
@@ -80,6 +114,17 @@ format_replacement_output <- function(
 #   sgp_denominators               sgp_denominators object or NULL
 #   pass_number                    integer
 #   verbose                        logical
+#   pitcher_slots                  named SP / RP slots per team
+#   units                          list keyed by side ("batter", "pitcher"):
+#     rate_vols    named character vector, rate stat -> volume column. A rate gap
+#                  counts times the average line's volume
+#     scales       named numeric vector, size of one standard deviation: of the
+#                  stat, or of rate x volume; NULL for raw units
+#     team_volume  named numeric vector, a team's total per volume column; "sgp"
+#                  only
+#
+# Returns: named numeric vector, one element per position, or NULL for "sgp" on
+# pass 1. 0 for a position without any value to compare.
 
 #' @noRd
 compute_positional_adjustments <- function(
@@ -90,383 +135,123 @@ compute_positional_adjustments <- function(
   pos_weight = NULL,
   sgp_denominators = NULL,
   pass_number = 1L,
-  verbose = FALSE
+  verbose = FALSE,
+  pitcher_slots = .pitcher_slots_by_role(config$pitcher_slots),
+  units = list()
 ) {
-  # Return NULL on pass 1 when method = "sgp" (denominators not yet available)
-  if (positional_adjustment_method == "sgp" && pass_number == 1L) {
+  method <- positional_adjustment_method
+  if (method == "sgp" && pass_number == 1L) {
     return(NULL)
   }
 
   # Inform if sgp_denominators supplied but method != "sgp"
-  if (
-    !is.null(sgp_denominators) &&
-      positional_adjustment_method != "sgp" &&
-      verbose
-  ) {
+  if (!is.null(sgp_denominators) && method != "sgp" && verbose) {
     cli::cli_inform(
-      "{.arg sgp_denominators} supplied but {.arg positional_adjustment_method} is {.val {positional_adjustment_method}}, not {.val sgp}. Denominators unused."
+      "{.arg sgp_denominators} supplied but {.arg positional_adjustment_method} is {.val {method}}, not {.val sgp}. Denominators unused."
     )
   }
 
   positions <- replacement_stats$position
-  # Only scored categories: replacement_stats also carries volume columns
-  # (IP, AB, PA, ...) and unscored rate components.
-  scored_cats <- intersect(
-    names(replacement_stats),
-    toupper(c(config$batting_categories, config$pitcher_categories))
-  )
-  league_inverse <- .effective_inverse_categories(config)
-  roster_slots <- config$roster_slots
+  premiums <- stats::setNames(numeric(length(positions)), positions)
 
-  # Identify batter vs pitcher positions
-  pitcher_pos <- intersect(positions, c("SP", "RP"))
-  batter_pos <- setdiff(positions, pitcher_pos)
-
-  # Primary batter slots (from league-config.R constant)
-  primary_batter_pos <- intersect(batter_pos, PRIMARY_BATTER_SLOTS)
-
-  # -----------------------------------------------------------------------
-  # Step 1: Global replacement level per group (batters / pitchers)
-  # -----------------------------------------------------------------------
-
-  compute_global_repl <- function(pos_set) {
-    if (length(pos_set) == 0L) {
-      return(NULL)
-    }
-    weights <- vapply(
-      pos_set,
-      function(p) {
-        if (p %in% c("SP", "RP")) {
-          ps <- config$pitcher_slots
-          if (!is.null(names(ps))) {
-            as.numeric(ps[p])
-          } else {
-            as.numeric(ps) / 2
-          }
-        } else {
-          as.numeric(roster_slots[p])
-        }
-      },
-      numeric(1L)
-    )
-    names(weights) <- pos_set
-
-    repl_mat <- as.matrix(replacement_stats[
-      match(pos_set, replacement_stats$position),
-      scored_cats,
+  # Premiums of the positions on one side. `slots` is named by position.
+  side_premiums <- function(slots, cats, rate_vols, scales, team_volume) {
+    lines <- as.matrix(replacement_stats[
+      match(names(slots), positions),
+      setdiff(names(replacement_stats), "position"),
       drop = FALSE
     ])
-    rownames(repl_mat) <- pos_set
+    cats <- intersect(toupper(cats), colnames(lines))
 
-    wt_sum <- sum(weights, na.rm = TRUE)
-    if (wt_sum == 0) {
-      return(colMeans(repl_mat, na.rm = TRUE))
+    # Average line. A position without a stat doesn't count towards it, instead
+    # of pulling it to 0.
+    average <- colSums(lines * slots, na.rm = TRUE) /
+      colSums((!is.na(lines)) * slots)
+    reference <- average
+    if (method == "posblend") {
+      reference <- pos_weight * colMeans(lines, na.rm = TRUE) +
+        (1 - pos_weight) * average
     }
-    colSums(repl_mat * weights / wt_sum, na.rm = TRUE)
+
+    gaps <- vapply(cats, function(cat) {
+      gap <- reference[[cat]] - lines[, cat]
+      if (cat %in% .effective_inverse_categories(config)) {
+        gap <- -gap
+      }
+      if (cat %in% names(rate_vols)) {
+        volume <- average[[rate_vols[[cat]]]]
+        # In SGP a rate gap is the change in the team's rate, as in sgp()
+        gap <- gap * if (method == "sgp") {
+          volume / (team_volume[[rate_vols[[cat]]]] + volume)
+        } else {
+          volume
+        }
+      }
+      if (is.null(scales)) gap else gap / scales[[cat]]
+    }, numeric(length(slots)))
+    dim(gaps) <- c(length(slots), length(cats))
+
+    out <- rowMeans(gaps, na.rm = TRUE)
+    out[is.nan(out)] <- 0
+    out
   }
 
-  global_batter <- compute_global_repl(primary_batter_pos)
-  global_pitcher <- compute_global_repl(pitcher_pos)
-
-  # -----------------------------------------------------------------------
-  # Step 2: Compute scarcity_premium per method
-  # -----------------------------------------------------------------------
-  scarcity_premium <- stats::setNames(rep(0.0, length(positions)), positions)
-
-  if (positional_adjustment_method == "fvarz") {
-    compute_fvarz_premium <- function(pos_set, global_repl) {
-      if (length(pos_set) == 0L || is.null(global_repl)) {
-        return(NULL)
-      }
-      for (pos in pos_set) {
-        idx <- match(pos, replacement_stats$position)
-        pos_stats <- as.numeric(replacement_stats[
-          idx,
-          scored_cats,
-          drop = TRUE
-        ])
-        names(pos_stats) <- scored_cats
-
-        # Restrict to categories that are non-NA for this position group.
-        # Batter positions have NA for pitcher-only stats (ERA, WHIP) and vice
-        # versa.  colSums(na.rm=TRUE) in compute_global_repl() maps those to 0,
-        # so (NA - 0) = NA and mean(c(NA,...), na.rm=TRUE) returns NaN when
-        # all values in the vector are NA.  Filtering to valid cats prevents NaN.
-        valid_cats <- scored_cats[!is.na(pos_stats[scored_cats])]
-        inverse_cats <- intersect(valid_cats, league_inverse)
-        normal_cats <- setdiff(valid_cats, inverse_cats)
-
-        premium_normal <- if (length(normal_cats) > 0L) {
-          mean(global_repl[normal_cats] - pos_stats[normal_cats], na.rm = TRUE)
-        } else {
-          0.0
-        }
-
-        premium_inverse <- if (length(inverse_cats) > 0L) {
-          mean(
-            pos_stats[inverse_cats] - global_repl[inverse_cats],
-            na.rm = TRUE
-          )
-        } else {
-          0.0
-        }
-
-        n_cats <- length(valid_cats)
-        n_normal <- length(normal_cats)
-        n_inverse <- length(inverse_cats)
-        scarcity_premium[[pos]] <<- if (n_cats > 0L) {
-          (premium_normal * n_normal + premium_inverse * n_inverse) / n_cats
-        } else {
-          0.0
-        }
-      }
+  sgp_scales <- if (method == "sgp") {
+    stats::setNames(as.numeric(sgp_denominators), names(sgp_denominators))
+  }
+  slots <- list(
+    batter = config$roster_slots[
+      intersect(positions, PRIMARY_BATTER_SLOTS)
+    ],
+    pitcher = if (any(c("SP", "RP") %in% positions)) {
+      pitcher_slots[intersect(positions, c("SP", "RP"))]
     }
-
-    compute_fvarz_premium(primary_batter_pos, global_batter)
-    compute_fvarz_premium(pitcher_pos, global_pitcher)
-
-    # Re-center so zero-sum holds for the zero_sum_positions.
-    # "split_pool": catcher excluded from zero-sum positions (handled separately).
-    # "none":       catcher will be forced to 0 in step 3, so recenter the
-    #               remaining positions to sum to zero independently; the
-    #               assertion will then see C=0 plus a sum-zero remainder.
-    # "positional_default" / "partial_offset": C participates in zero-sum.
-    zero_sum_pos <- if (
-      catcher_adjustment_method %in% c("split_pool", "none")
-    ) {
-      setdiff(primary_batter_pos, "C")
-    } else {
-      primary_batter_pos
+  )
+  cats <- list(
+    batter = config$batting_categories,
+    pitcher = config$pitcher_categories
+  )
+  for (side in names(slots)) {
+    if (length(slots[[side]]) == 0L) {
+      next
     }
-    zero_sum_pos <- intersect(
-      zero_sum_pos,
-      names(roster_slots[roster_slots > 0])
+    premiums[names(slots[[side]])] <- side_premiums(
+      slots[[side]],
+      cats[[side]],
+      rate_vols = units[[side]]$rate_vols,
+      scales = if (method == "sgp") sgp_scales else units[[side]]$scales,
+      team_volume = units[[side]]$team_volume
     )
+  }
 
-    if (length(zero_sum_pos) > 0L) {
-      ws <- as.numeric(roster_slots[zero_sum_pos])
-      cur_sum <- sum(ws * scarcity_premium[zero_sum_pos], na.rm = TRUE)
-      if (sum(ws) > 0) {
-        adj <- cur_sum / sum(ws)
-        scarcity_premium[zero_sum_pos] <- scarcity_premium[zero_sum_pos] - adj
-      }
-    }
-  } else if (positional_adjustment_method == "sgp") {
-    denom_vals <- as.numeric(sgp_denominators)
-    names(denom_vals) <- names(sgp_denominators)
-
-    compute_sgp_premium <- function(pos_set, global_repl) {
-      if (length(pos_set) == 0L || is.null(global_repl)) {
-        return(NULL)
-      }
-      inverse_cats <- intersect(scored_cats, league_inverse)
-      for (pos in pos_set) {
-        idx <- match(pos, replacement_stats$position)
-        pos_stats <- as.numeric(replacement_stats[
-          idx,
-          scored_cats,
-          drop = TRUE
-        ])
-        names(pos_stats) <- scored_cats
-        # Restrict to categories non-NA for this position group (same reasoning
-        # as fvarz: batter positions have NA for pitcher-only stats).
-        valid_cats <- scored_cats[!is.na(pos_stats[scored_cats])]
-        if (length(valid_cats) == 0L) {
-          scarcity_premium[[pos]] <<- 0.0
-          next
-        }
-        diffs <- vapply(
-          valid_cats,
-          function(cat) {
-            d <- denom_vals[cat]
-            if (is.na(d) || d == 0) {
-              return(0.0)
-            }
-            if (cat %in% inverse_cats) {
-              (pos_stats[cat] - global_repl[cat]) / d
-            } else {
-              (global_repl[cat] - pos_stats[cat]) / d
-            }
-          },
-          numeric(1L)
-        )
-        scarcity_premium[[pos]] <<- mean(diffs, na.rm = TRUE)
-      }
-    }
-
-    compute_sgp_premium(primary_batter_pos, global_batter)
-    compute_sgp_premium(pitcher_pos, global_pitcher)
-
-    zero_sum_pos <- if (
-      catcher_adjustment_method %in% c("split_pool", "none")
-    ) {
-      setdiff(primary_batter_pos, "C")
-    } else {
-      primary_batter_pos
-    }
-    zero_sum_pos <- intersect(
-      zero_sum_pos,
-      names(roster_slots[roster_slots > 0])
+  if (method == "dollar") {
+    # One team's budget over one team's slots, so league size cancels out
+    per_slot <- config$budget * c(
+      batter = config$budget_split / sum(slots$batter),
+      pitcher = (1 - config$budget_split) / sum(slots$pitcher)
     )
-    if (length(zero_sum_pos) > 0L) {
-      ws <- as.numeric(roster_slots[zero_sum_pos])
-      cur_sum <- sum(ws * scarcity_premium[zero_sum_pos], na.rm = TRUE)
-      if (sum(ws) > 0) {
-        adj <- cur_sum / sum(ws)
-        scarcity_premium[zero_sum_pos] <- scarcity_premium[zero_sum_pos] - adj
-      }
-    }
-  } else if (positional_adjustment_method == "dollar") {
-    budget <- config$budget
-    budget_split <- config$budget_split
-    batter_budget <- budget * budget_split
-    pitcher_budget <- budget * (1 - budget_split)
-
-    n_batter_slots <- sum(
-      as.numeric(roster_slots[primary_batter_pos]),
-      na.rm = TRUE
-    ) *
-      config$n_teams
-    n_pitcher_slots <- sum(as.numeric(config$pitcher_slots)) * config$n_teams
-
-    per_batter_dollar <- if (n_batter_slots > 0) {
-      batter_budget / n_batter_slots
-    } else {
-      0
-    }
-    per_pitcher_dollar <- if (n_pitcher_slots > 0) {
-      pitcher_budget / n_pitcher_slots
-    } else {
-      0
-    }
-
-    for (pos in primary_batter_pos) {
-      idx <- match(pos, replacement_stats$position)
-      pos_stats <- as.numeric(replacement_stats[idx, scored_cats, drop = TRUE])
-      names(pos_stats) <- scored_cats
-      # Restrict to categories non-NA for this position group.
-      valid_cats <- scored_cats[!is.na(pos_stats[scored_cats])]
-      global_stats <- as.numeric(global_batter[valid_cats])
-      diffs <- global_stats - pos_stats[valid_cats]
-      scarcity_premium[[pos]] <- if (length(diffs) > 0L) {
-        mean(diffs, na.rm = TRUE) * per_batter_dollar
-      } else {
-        0.0
-      }
-    }
-    for (pos in pitcher_pos) {
-      idx <- match(pos, replacement_stats$position)
-      pos_stats <- as.numeric(replacement_stats[idx, scored_cats, drop = TRUE])
-      names(pos_stats) <- scored_cats
-      # Restrict to categories non-NA for this position group.
-      valid_cats <- scored_cats[!is.na(pos_stats[scored_cats])]
-      global_stats <- if (!is.null(global_pitcher)) {
-        as.numeric(global_pitcher[valid_cats])
-      } else {
-        pos_stats[valid_cats]
-      }
-      diffs <- global_stats - pos_stats[valid_cats]
-      scarcity_premium[[pos]] <- if (length(diffs) > 0L) {
-        mean(diffs, na.rm = TRUE) * per_pitcher_dollar
-      } else {
-        0.0
-      }
-    }
-
-    zero_sum_pos <- if (
-      catcher_adjustment_method %in% c("split_pool", "none")
-    ) {
-      setdiff(primary_batter_pos, "C")
-    } else {
-      primary_batter_pos
-    }
-    zero_sum_pos <- intersect(
-      zero_sum_pos,
-      names(roster_slots[roster_slots > 0])
-    )
-    if (length(zero_sum_pos) > 0L) {
-      ws <- as.numeric(roster_slots[zero_sum_pos])
-      cur_sum <- sum(ws * scarcity_premium[zero_sum_pos], na.rm = TRUE)
-      if (sum(ws) > 0) {
-        adj <- cur_sum / sum(ws)
-        scarcity_premium[zero_sum_pos] <- scarcity_premium[zero_sum_pos] - adj
-      }
-    }
-  } else if (positional_adjustment_method == "posblend") {
-    compute_posblend_premium <- function(pos_set, global_repl) {
-      if (length(pos_set) == 0L || is.null(global_repl)) {
-        return(NULL)
-      }
-      for (pos in pos_set) {
-        idx <- match(pos, replacement_stats$position)
-        pos_stats <- as.numeric(replacement_stats[
-          idx,
-          scored_cats,
-          drop = TRUE
-        ])
-        names(pos_stats) <- scored_cats
-
-        # Restrict to categories non-NA for this position group.
-        valid_cats <- scored_cats[!is.na(pos_stats[scored_cats])]
-        if (length(valid_cats) == 0L) {
-          scarcity_premium[[pos]] <<- 0.0
-          next
-        }
-
-        pos_avg <- colMeans(
-          as.matrix(replacement_stats[
-            replacement_stats$position %in% pos_set,
-            valid_cats,
-            drop = FALSE
-          ]),
-          na.rm = TRUE
-        )
-
-        within_pos <- pos_stats[valid_cats] - pos_avg[valid_cats]
-        within_global <- pos_stats[valid_cats] - global_repl[valid_cats]
-
-        blended <- pos_weight * within_pos + (1 - pos_weight) * within_global
-        scarcity_premium[[pos]] <<- mean(blended, na.rm = TRUE)
-      }
-    }
-
-    compute_posblend_premium(primary_batter_pos, global_batter)
-    compute_posblend_premium(pitcher_pos, global_pitcher)
-
-    zero_sum_pos <- if (
-      catcher_adjustment_method %in% c("split_pool", "none")
-    ) {
-      setdiff(primary_batter_pos, "C")
-    } else {
-      primary_batter_pos
-    }
-    zero_sum_pos <- intersect(
-      zero_sum_pos,
-      names(roster_slots[roster_slots > 0])
-    )
-    if (length(zero_sum_pos) > 0L) {
-      ws <- as.numeric(roster_slots[zero_sum_pos])
-      cur_sum <- sum(ws * scarcity_premium[zero_sum_pos], na.rm = TRUE)
-      if (sum(ws) > 0) {
-        adj <- cur_sum / sum(ws)
-        scarcity_premium[zero_sum_pos] <- scarcity_premium[zero_sum_pos] - adj
-      }
+    for (side in names(slots)) {
+      pos <- names(slots[[side]])
+      premiums[pos] <- premiums[pos] * per_slot[[side]]
     }
   }
 
-  # -----------------------------------------------------------------------
-  # Step 3: Apply catcher_adjustment_method BEFORE zero-sum assertion
-  # -----------------------------------------------------------------------
-  if ("C" %in% positions) {
-    if (catcher_adjustment_method == "none") {
-      scarcity_premium["C"] <- 0.0
-    }
-    # "split_pool": zero_sum_positions excludes "C" above — no change needed here
-    # "positional_default": leave scarcity_premium["C"] unchanged
-    # "partial_offset": leave unchanged (research use only)
+  # Shift batters so that slots x premium sums to zero. With "split_pool"
+  # catchers are a separate pool and keep their premium; with "none" theirs is
+  # 0. Otherwise they are part of the sum.
+  zero_sum <- slots$batter
+  if (catcher_adjustment_method %in% c("split_pool", "none")) {
+    zero_sum <- zero_sum[names(zero_sum) != "C"]
+  }
+  if (sum(zero_sum) > 0) {
+    pos <- names(zero_sum)
+    premiums[pos] <- premiums[pos] - sum(zero_sum * premiums[pos]) / sum(zero_sum)
+  }
+  if (catcher_adjustment_method == "none" && "C" %in% positions) {
+    premiums[["C"]] <- 0
   }
 
-  scarcity_premium
+  premiums
 }
 
 # ---------------------------------------------------------------------------

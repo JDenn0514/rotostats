@@ -50,13 +50,17 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   for pitcher rows.
 #' @param config A `league_config` object from `league_config()`.  Categories in
 #'   its `inverse_categories` (else [inverse_categories()]) count as
-#'   lower-is-better when players are ranked and assigned positions.
+#'   lower-is-better when players are ranked and assigned positions, and in
+#'   positional adjustments.  When `pitcher_slots` is a single number, it is
+#'   split into SP and RP slots by `replacement_params$sp_rp_split_default`
+#'   (60% SP, rounded to whole slots, and the rest RP: 9 gives 5 SP and 4 RP).
 #' @param sort_by Character scalar.  `"zscore"` (default) — composite z-score
 #'   across projected stats; or `"sgp"` — total SGP from `sgp()`.  When
 #'   `sort_by = "sgp"`, `sgp_denominators` is required.
 #' @param sgp_denominators An `sgp_denominators` S3 object from
-#'   `sgp_denominators()`.  Required when `sort_by = "sgp"`.  Also used
-#'   when `boundary_rate_method = "sgp_pool"`.
+#'   `sgp_denominators()`.  Required when `sort_by = "sgp"`, and when
+#'   `positional_adjustment_method = "sgp"`, where it must cover every scored
+#'   category.  Also used when `boundary_rate_method = "sgp_pool"`.
 #' @param boundary_method Character scalar.  `"head_count"` (default) —
 #'   boundary at `n_teams × roster_slots[pos]`; or `"playing_time"` —
 #'   boundary at the player whose cumulative PA/IP crosses the league
@@ -67,9 +71,11 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   z-scores (requires `league_history`).
 #' @param positional_adjustment_method Character scalar.
 #'   `"fvarz"` (default), `"sgp"`, `"dollar"`, or `"posblend"`.  Controls
-#'   how scarcity premiums are computed.
+#'   how scarcity premiums are computed; see the section on positional
+#'   adjustments.
 #' @param pos_weight Numeric in `[0, 1]` or `NULL`.  Required when
-#'   `positional_adjustment_method = "posblend"`.
+#'   `positional_adjustment_method = "posblend"`.  0 compares positions with
+#'   their slot-weighted average, 1 with their unweighted average.
 #' @param boundary_rate_method Character scalar.  `"raw_ip"` (default) —
 #'   rate stats are ranked by volume-weighted contribution, such as
 #'   `(replacement ERA - ERA) * IP` or `(AVG - replacement AVG) * AB`, so a
@@ -95,7 +101,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   volume columns on a line are scaled by the same factor; rate stats do not
 #'   change.  Batters need an `AB` or `PA` column.  Only `replacement_stats` is
 #'   normalized, not the projections, so the result can't be used with [zaa()],
-#'   [zar()], [pvm()] or [par()].  Default `FALSE`.
+#'   [zar()], [pvm()] or [par()].  `positional_adjustments` are the same as with
+#'   `FALSE`.  Default `FALSE`.
 #' @param band_width Integer or `NULL`.  Band half-width K.  Overrides
 #'   `replacement_params$band_width_K` when non-NULL.
 #' @param cliff_threshold Numeric.  Smallest gap that counts as a cliff with
@@ -169,6 +176,38 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'     in the worse one.  There is no minimum gap, so it reports cliffs often.}
 #' }
 #'
+#' @section Positional adjustments:
+#' A positional adjustment (scarcity premium) says how much worse the replacement
+#' player at a position is than the average replacement player on the same side.
+#' **Positive always means scarce, with every method**; for a lower-is-better
+#' category, a higher replacement value is worse.  The adjustments are
+#' informational: [par()], [zar()], [pvm()] and [dollar_values()] do not use them.
+#'
+#' Each category's gap is put on a common scale, and the premium is the mean over
+#' the categories.  The methods differ in the scale:
+#' \describe{
+#'   \item{`"fvarz"`}{Standard deviations of the ranking pool.  Rate stats count
+#'     as rate times playing time, as when players are ranked.}
+#'   \item{`"posblend"`}{As `"fvarz"`, but the average that positions are compared
+#'     with depends on `pos_weight`.  It only affects SP, RP and, with
+#'     `catcher_adjustment_method = "split_pool"`, C: for the other positions the
+#'     shift to a zero sum cancels it.}
+#'   \item{`"dollar"`}{The `"fvarz"` premium times the average budget per slot:
+#'     a team's batter budget over its batter slots (combo slots such as UTIL not
+#'     counted), or its pitcher budget over its pitcher slots.  The number of
+#'     teams doesn't matter.}
+#'   \item{`"sgp"`}{Standings points, from `sgp_denominators`.  A rate stat counts
+#'     by how much it moves the team's rate, as in [sgp()].}
+#' }
+#' Batter premiums are shifted so that they sum to zero over the roster slots.
+#'
+#' A category without a replacement value at a position (see the section on
+#' missing stats) is left out of that position's mean and of the average the
+#' other positions are compared with.  A position without any value gets 0 before
+#' the shift.  With `normalize_to_season = TRUE` the adjustments still come from
+#' the raw lines: the standard deviations and SGP denominators are in raw units,
+#' and less playing time at a position is part of its scarcity.
+#'
 #' @return A named list with elements:
 #'   \describe{
 #'     \item{`replacement_stats`}{data.frame — one row per position (positions
@@ -178,8 +217,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'       needed; see [rate_stat_denominators()]), `OBP` and `SLG` when `OPS`
 #'       is scored, `n_band_players`, `cliff_detected`.}
 #'     \item{`positional_adjustments`}{Named numeric vector of scarcity
-#'       premiums by position, or `NULL` on pass 1 when
-#'       `positional_adjustment_method = "sgp"`.}
+#'       premiums by position; positive means scarce.  `NULL` when
+#'       `positional_adjustment_method = "sgp"` and `max_iter = 1`.}
 #'     \item{`cliff_metric`}{data.frame — one row per position with columns
 #'       `position`, `cliff_detected`, `cliff_location`, `cliff_magnitude`,
 #'       `swingman`, `n_band_players`.  With the players below the boundary
@@ -320,6 +359,27 @@ replacement_level <- function(
 
   if (positional_adjustment_method == "posblend" && !is.null(pos_weight)) {
     checkmate::assert_number(pos_weight, lower = 0, upper = 1)
+  }
+
+  if (positional_adjustment_method == "sgp") {
+    denoms <- stats::setNames(
+      as.numeric(sgp_denominators), names(sgp_denominators)
+    )
+    usable <- names(denoms)[is.finite(denoms) & denoms != 0]
+    no_denominator <- setdiff(
+      toupper(c(config$batting_categories, config$pitcher_categories)), usable
+    )
+    if (length(no_denominator) > 0L) {
+      cli::cli_abort(
+        c(
+          "{.code positional_adjustment_method = \"sgp\"} needs {.arg sgp_denominators} for every scored category.",
+          "x" = "Missing: {.val {no_denominator}}.",
+          "i" = "Supply an {.cls sgp_denominators} object from {.fn sgp_denominators}."
+        ),
+        class = "rotostats_error_missing_sgp_denominators",
+        call = call_env
+      )
+    }
   }
 
   checkmate::assert_choice(boundary_rate_method, c("raw_ip", "sgp_pool"))
@@ -598,15 +658,9 @@ replacement_level <- function(
   active_batter_pos <- intersect(active_batter_pos, PRIMARY_BATTER_SLOTS)
 
   # SP/RP positions
-  pitcher_slots <- config$pitcher_slots
-  if (is.null(names(pitcher_slots))) {
-    # Scalar — infer SP/RP split from projections or use default
-    n_sp <- round(as.numeric(pitcher_slots) * params$sp_rp_split_default["SP"])
-    n_rp <- as.numeric(pitcher_slots) - n_sp
-    pitcher_slots_named <- c(SP = as.integer(n_sp), RP = as.integer(n_rp))
-  } else {
-    pitcher_slots_named <- pitcher_slots
-  }
+  pitcher_slots_named <- .pitcher_slots_by_role(
+    config$pitcher_slots, params$sp_rp_split_default
+  )
 
   active_pitcher_pos <- names(pitcher_slots_named[pitcher_slots_named > 0])
 
@@ -705,6 +759,28 @@ replacement_level <- function(
       pool_size_p, pitcher_cats_upper, K, order_col_p, pitcher_rate_vols
     )
   )
+
+  # Units in which compute_positional_adjustments() compares the lines
+  adjustment_units <- list(
+    batter = list(rate_vols = batter_rate_vols, scales = par_scales$batter),
+    pitcher = list(rate_vols = pitcher_rate_vols, scales = par_scales$pitcher)
+  )
+  if (positional_adjustment_method == "sgp") {
+    for (side in names(adjustment_units)) {
+      pool_size <- if (side == "batter") pool_size_b else pool_size_p
+      vols <- unique(unname(adjustment_units[[side]]$rate_vols))
+      adjustment_units[[side]]$team_volume <- vapply(
+        stats::setNames(vols, vols),
+        function(col) {
+          .team_pool(
+            projections[is_pitcher == (side == "pitcher"), , drop = FALSE],
+            col, pool_size, config$n_teams
+          )$denom_total
+        },
+        numeric(1L)
+      )
+    }
+  }
 
   # Stat used for cliff detection on each side
   cliff_cat_h <- if ("HR" %in% batting_cats_upper) "HR" else batting_cats_upper[1L]
@@ -1025,7 +1101,9 @@ replacement_level <- function(
       pos_weight = pos_weight,
       sgp_denominators = sgp_denominators,
       pass_number = pass,
-      verbose = verbose
+      verbose = verbose,
+      pitcher_slots = pitcher_slots_named,
+      units = adjustment_units
     )
 
     # -----------------------------------------------------------------------
@@ -1553,6 +1631,18 @@ replacement_from_prices <- function(
   )
   class(fake_config) <- c("league_config", "list")
 
+  # Categories are compared in standard deviations of the $1 players on each side
+  dollar_pitcher <- .is_pitcher_row(dollar_pool)
+  pool_scales <- function(cats, rows) {
+    list(scales = vapply(
+      toupper(cats),
+      function(cat) {
+        if (cat %in% names(dollar_pool)) pool_sd(dollar_pool[[cat]][rows]) else 1
+      },
+      numeric(1L)
+    ))
+  }
+
   scarcity_premium <- compute_positional_adjustments(
     replacement_stats = repl_stats_df,
     config = fake_config,
@@ -1561,7 +1651,11 @@ replacement_from_prices <- function(
     pos_weight = NULL,
     sgp_denominators = NULL,
     pass_number = 1L,
-    verbose = verbose
+    verbose = verbose,
+    units = list(
+      batter = pool_scales(batting_categories, !dollar_pitcher),
+      pitcher = pool_scales(pitcher_categories, dollar_pitcher)
+    )
   )
 
   # Params

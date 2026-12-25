@@ -96,26 +96,47 @@ scarcity_premium[pos] = global_replacement_level − replacement_level[pos]
 ```
 
 Positive values indicate scarce positions (C, SS); negative values indicate deep positions
-(OF, 1B). The computation method is controlled by `positional_adjustment_method`:
+(OF, 1B). This holds for every method. For lower-is-better categories (the league's
+`inverse_categories`, else the package default) the difference is negated, so a higher
+replacement ERA also makes a position scarcer.
 
-- `"fvarz"` (default): FVARz replacement anchoring — the replacement player's z-score is
-  subtracted from all players at the same position, anchoring replacement level at zero for
-  cross-position comparison. Industry standard (fvarbaseball, Harper Wallbanger, Smart
-  Fantasy Baseball). No additional dependencies. Produces the catcher inflation described in
-  Known Validity Threat #6.
-- `"sgp"`: Adjustments computed in SGP units. The scarcity premium for each position is
-  interpretable as standings-point units: `scarcity_premium["C"] = +2.3 SGP` means the
-  replacement catcher costs 2.3 standings points more than the global-average replacement
-  hitter. Requires `sgp_denominators`. Returns `positional_adjustments = NULL` on pass 1
-  before denominators are available.
-- `"dollar"`: Dollar-space normalization. Each position's contribution above replacement is
-  converted to dollars via the budget-proportional formula; cross-position comparisons occur
-  in dollar space. Values automatically sum to the auction budget. Does not require
-  `sgp_denominators`.
-- `"posblend"`: Tuneable blend of within-position and global-pool z-scores:
-  `adjusted = pos_weight × (stat - pos_avg) + (1 - pos_weight) × (stat - global_avg)`.
-  Requires `pos_weight` (0–1). `pos_weight = 1` is fully positional; `pos_weight = 0` is
-  fully global. No principled default; requires empirical calibration against auction prices.
+The difference is taken per category, put on a common scale, and averaged over the categories.
+Raw units are never averaged, because large-valued stats would dominate. The scale is
+controlled by `positional_adjustment_method`:
+
+- `"fvarz"` (default): Standard deviations. A counting stat is divided by its SD in the ranking
+  pool; a rate stat by the SD of its volume-weighted contribution, after multiplying the
+  difference by the average replacement line's IP / AB. These are the units players are compared
+  in for position assignment. No additional dependencies. Produces the catcher inflation
+  described in Known Validity Threat #6.
+- `"sgp"`: Standings points: `scarcity_premium["C"] = +0.4` means that the replacement catcher
+  costs 0.4 standings points more per category than the global-average replacement hitter. A rate
+  stat counts by its effect on the team's rate, as in `sgp()`:
+  `difference × volume / (team_volume + volume) / denominator`. Requires `sgp_denominators` for
+  every scored category; aborts with `rotostats_error_missing_sgp_denominators` otherwise.
+  Returns `positional_adjustments = NULL` on pass 1.
+- `"dollar"`: The `"fvarz"` premium times the average budget per slot,
+  `budget × budget_split / primary hitter slots` for hitters and
+  `budget × (1 − budget_split) / pitcher slots` for pitchers. Budget and slots are both one
+  team's, so the premium does not depend on league size. Does not require `sgp_denominators`.
+- `"posblend"`: As `"fvarz"`, with a tuneable blend of two averages to compare with:
+  `adjusted = pos_weight × (pos_avg - stat) + (1 - pos_weight) × (global_avg - stat)`, where
+  `pos_avg` is the unweighted and `global_avg` the slot-weighted mean of the replacement lines on
+  that side. Requires `pos_weight` (0–1). `pos_weight = 0` equals `"fvarz"`. The zero-sum shift
+  cancels `pos_weight` for all hitters in the zero-sum pool, so it only matters for SP, RP and a
+  split-pool C. No principled default; requires empirical calibration against auction prices.
+
+**Missing stats:** When a replacement line is `NA` in a category because nobody in the band has
+the stat, that category is left out of the position's average, and the position is left out of
+the global level for that category. The premium stays a number. A position without any value gets
+0 before the zero-sum shift.
+
+**Normalized lines:** With `normalize_to_season = TRUE` the adjustments still come from the raw
+lines and equal those with `FALSE`. SDs and SGP denominators are in raw units, and less playing
+time at a position is part of its scarcity.
+
+**Not used in prices:** `par()`, `zar()`, `pvm()` and `dollar_values()` do not read
+`positional_adjustments`.
 
 **Z-scores are never averaged across positions under any method.** Global replacement level
 is derived within each method's own unit system.
@@ -154,8 +175,10 @@ valuation position.
 **SP/RP separation:** Starters and relievers are always computed against separate replacement
 levels, even in one-pool pitcher leagues. This avoids sorting circularity (SP and RP have
 incomparable rate stats) and stat line incoherence (a blended SP/RP replacement ERA would be
-uninterpretable). When `pitcher_slots` is a single integer, the SP/RP split is inferred from
-projection data role flags or a 60/40 default with a warning.
+uninterpretable). When `pitcher_slots` is a single integer, it is split by
+`replacement_params$sp_rp_split_default` (60/40): SP slots are rounded to a whole number and RP
+gets the rest, so 9 gives 5 SP and 4 RP. Boundaries, rostered flags and positional adjustments
+all use this split.
 
 If projection data includes an explicit SP/RP role column, it is used directly. If no role
 column is present, pitchers are classified by projected IP: IP ≥ `sp_ip_threshold` (default
@@ -490,9 +513,9 @@ before the loop and re-attach after convergence to avoid per-iteration copying.
 The return value carries `attr(result, "converged")`, `attr(result, "iterations")`, and
 `attr(result, "delta")` following `lme4`/`optim()` conventions.
 
-`positional_adjustments` is `NULL` on pass 1 when `positional_adjustment_method = "sgp"`
-(denominators not yet available). Under all other methods it is a named numeric vector of
-`scarcity_premium` values indexed by position name.
+`positional_adjustments` is `NULL` on pass 1 when `positional_adjustment_method = "sgp"`, so
+only with `max_iter = 1`. Otherwise it is a named numeric vector of `scarcity_premium` values
+indexed by position name.
 
 `pool_diagnostics$position_sd_ratio`: ratio of each position's within-pool SD to the global
 SD for each scored category. A ratio significantly below 1.0 on counting stats indicates
@@ -624,6 +647,7 @@ not orchestrate the loop.
 | Wrong column type (e.g., `avg` is character) | `cli_abort()` | `rotostats_error_wrong_column_type` |
 | Unknown rate stat not in lookup | `cli_abort()` | `rotostats_error_unknown_rate_stat` |
 | `sort_by = "sgp"` but `sgp_denominators` is NULL | `cli_abort()` | `rotostats_error_missing_sgp_denominators` |
+| `positional_adjustment_method = "sgp"` but `sgp_denominators` is NULL or lacks a scored category | `cli_abort()` | `rotostats_error_missing_sgp_denominators` |
 | `n_teams × roster_slots[pos]` exceeds projection pool | `cli_abort()` | `rotostats_error_pool_too_small` |
 | `trim_method = "kde"` and no trough detectable | `cli_abort()` | `rotostats_error_kde_no_trough` |
 | `seed_method = "historical_priors"` but `league_history` is NULL | `cli_abort()` | `rotostats_error_missing_league_history` |
@@ -719,8 +743,8 @@ per `calibration_min_n` when the genuine-$1 pool is too thin.
 
 **Downstream:**
 - `sgp()`: consumes `replacement_stats` to compute per-player SGP above replacement.
-- `dollar_values()`: consumes `replacement_stats` and `positional_adjustments` from the
-  converged result; does not manage iteration.
+- `dollar_values()`: consumes `replacement_stats` from the converged result; does not read
+  `positional_adjustments` and does not manage iteration.
 
 ---
 
@@ -741,8 +765,8 @@ per `calibration_min_n` when the genuine-$1 pool is too thin.
     directly in `par()` Step 3 and `zar()` Step 3.
   - `position_assignments`: maps each player to their valuation position; used by `par()`
     and `zar()` to route each player to the correct positional baseline.
-  - `positional_adjustments`: scarcity premiums by position; consumed by `dollar_values()`
-    for budget allocation across positions.
+  - `positional_adjustments`: scarcity premiums by position; informational, not consumed by
+    any valuation function.
   - `attr(result, "projections")` and `attr(result, "config")`: carried forward so
     `zar()` and `zaa()` callers do not need to re-supply them.
 - **Sensitivity:** Most sensitive to roster configuration. A wrong `n_teams` or
