@@ -69,7 +69,9 @@ convert_rate_stats <- function(
 #' @param league_history A `league_history` S3 object **or** a plain list with a
 #'   `$team_season` data.frame. The data.frame must contain at minimum `year`,
 #'   `team_id`, and one column per scoring category. Column names are
-#'   case-insensitive; they are normalized to uppercase internally.
+#'   case-insensitive; they are normalized to uppercase internally. The
+#'   playing-time columns `IP`, `AB`, `PA` and `TBF`, which [sgp()] reads from
+#'   the same history, are never inferred as categories.
 #' @param scoring_categories Character vector of category column names, or
 #'   `NULL` (default) to infer from `league_history$team_season`. Explicit
 #'   specification suppresses the inference message and is recommended for
@@ -99,7 +101,9 @@ convert_rate_stats <- function(
 #'     expected range of `n` standard normals (see [expected_range_normal()]).
 #' @param category_spec A [cal_spec()] object providing per-category overrides
 #'   for `years` and/or `weights`, or `NULL` (default). Build with
-#'   `cal_spec(CAT = cal(years = ..., weights = ...))`.
+#'   `cal_spec(CAT = cal(years = ..., weights = ...))`. Names are
+#'   case-insensitive. A name that is not a scored category aborts with
+#'   `rotostats_error_invalid_category_spec`.
 #' @param outlier_filter Logical. When `TRUE`, team-season rows whose category
 #'   value falls more than 1.5 × IQR outside the league median for that
 #'   category-year are excluded before fitting. Default: `FALSE`.
@@ -128,8 +132,9 @@ convert_rate_stats <- function(
 #'   not-yet-implemented [convert_rate_stats()] stub and aborts with
 #'   `rotostats_error_not_implemented`.
 #' @param roto_pts_col Character. Column name for total roto points in
-#'   `team_season`. Used only for optional standings validation; not part of
-#'   denominator computation. Default: `"roto_pts"`.
+#'   `team_season`, case-insensitive. The column is ignored: it is not inferred
+#'   as a scoring category or reported as unrecognized, and its values are not
+#'   checked or used. Default: `"roto_pts"`.
 #' @param n_bootstrap Non-negative integer. Number of year-level bootstrap
 #'   replicates for CI estimation. `0L` (default) disables bootstrapping. When
 #'   positive, year-level percentile bootstrap CIs are returned in
@@ -430,17 +435,7 @@ sgp_denominators <- function(
   }
   n_bootstrap <- as.integer(n_bootstrap)
 
-  # ----- 5.3 Identify Unrecognized Columns -----------------------------------
-
   pts_pattern <- "_PTS$"
-  known_cols <- c(
-    METADATA_COLS,
-    roto_pts_col_upper,
-    grep(pts_pattern, names(ts), value = TRUE)
-  )
-  # We'll update known_cols again after scoring_categories is determined; for
-  # now just warn about any columns that are non-numeric.
-  # (Full warning emitted after category inference below.)
 
   # ----- 5.4 Category Inference ----------------------------------------------
 
@@ -489,6 +484,20 @@ sgp_denominators <- function(
         class = "rotostats_error_missing_category_column"
       )
     }
+  }
+
+  # Every category_spec override must match a scored category; otherwise it
+  # would be silently ignored.
+  unknown_spec <- setdiff(names(category_spec), scoring_categories)
+  if (length(unknown_spec) > 0L) {
+    cli::cli_abort(
+      c(
+        "{.arg category_spec} names {length(unknown_spec)} categor{?y that is/ies that are} not scored.",
+        "x" = "Not scored: {.val {unknown_spec}}.",
+        "i" = "Scored categories: {.val {scoring_categories}}."
+      ),
+      class = "rotostats_error_invalid_category_spec"
+    )
   }
 
   # ----- Validate config arg -------------------------------------------------
@@ -585,10 +594,10 @@ sgp_denominators <- function(
     )
   }
 
-  # Inform if roto_pts_col absent (standings validation will be skipped).
-  if (!roto_pts_col_upper %in% names(ts)) {
+  # A mistyped roto_pts_col leaves the real points column in play.
+  if (!missing(roto_pts_col) && !roto_pts_col_upper %in% names(ts)) {
     cli::cli_inform(
-      "{.arg roto_pts_col} ({.val {roto_pts_col_upper}}) not found in {.code team_season}. Standings validation skipped."
+      "{.arg roto_pts_col} ({.val {roto_pts_col_upper}}) not found in {.code league_history$team_season}."
     )
   }
 
@@ -694,7 +703,8 @@ sgp_denominators <- function(
 
   # ----- 5.8 SB Structural Break Warning -------------------------------------
 
-  for (cat in scoring_categories) {
+  # The 2023 rule changes shifted stolen bases far more than any other category.
+  for (cat in intersect(scoring_categories, "SB")) {
     eff_years <- cat_years[[cat]]
     eff_wfn <- cat_weight_fns[[cat]]
     spans_break <- any(eff_years <= 2022) && any(eff_years >= 2023)
@@ -702,8 +712,8 @@ sgp_denominators <- function(
       cli::cli_warn(
         paste0(
           "Category {.val {cat}} calibration window spans pre- and post-2023 seasons ",
-          "with flat weighting. The 2023 rule changes (shift ban, larger bases) increased ",
-          "SB substantially. Consider ",
+          "with flat weighting. The 2023 rule changes (larger bases, limits on pickoff ",
+          "attempts) increased stolen bases substantially. Consider ",
           "{.code category_spec = cal_spec({cat} = cal(years = after(2022)))}."
         ),
         class = "rotostats_warning_structural_break_flat_weights"

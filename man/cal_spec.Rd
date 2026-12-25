@@ -7,9 +7,13 @@
 cal_spec(...)
 }
 \arguments{
-\item{...}{Named arguments. Each name is an uppercase scoring category
-(e.g., \code{SB}, \code{ERA}) and each value must be a \code{\link[=cal]{cal()}} object. Categories
-not listed here inherit the global \code{years} and \code{weights} defaults.}
+\item{...}{Named arguments. Each name is a scoring category (e.g., \code{SB},
+\code{ERA}) and each value must be a \code{\link[=cal]{cal()}} object. Names are
+case-insensitive and stored in uppercase; a missing or repeated name is an
+error. Quote names that are not valid R names, such as \code{"K\%_BATTER"}.
+Categories not listed here inherit the global \code{years} and \code{weights}
+defaults. \code{\link[=sgp_denominators]{sgp_denominators()}} aborts if a name is not one of the scored
+categories.}
 }
 \value{
 An S3 object of class \code{"cal_spec"}. Pass as \code{category_spec} in
