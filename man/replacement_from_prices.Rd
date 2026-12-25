@@ -102,7 +102,7 @@ gives a \code{rotostats_warning_missing_stat} warning.
 
 Batters and pitchers are trimmed separately.  Each scored stat is put in
 standard deviations of the $1 players on that side, with lower-is-better
-stats (\code{\link[=inverse_categories]{inverse_categories()}}) turned around, and averaged into one score per
+stats turned around, and averaged into one score per
 player.  A rate stat counts as its distance from the average rate times playing
 time, or as it is when the volume column is missing.  \code{trim_method} then removes
 players whose score is too high.
@@ -111,6 +111,15 @@ A player missing a stat is compared with the other players on the stats they
 do have, and a stat that is the same for everyone is ignored.  Players
 without any scored stat are never trimmed.  Where the IQR or MAD of the
 scores is 0, their standard deviation sets the limit instead.
+}
+
+\section{Lower-is-better stats}{
+
+Trimming and positional adjustments treat the stats in \code{\link[=inverse_categories]{inverse_categories()}}
+as lower-is-better.  This function takes no league configuration, so there is
+no way to add others: L, BS, and walks or home runs allowed under the names BB
+and HR count as higher-is-better.  Replacement lines are averages and don't
+depend on direction.
 }
 
 \examples{

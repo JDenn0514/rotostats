@@ -27,21 +27,29 @@ only the replacement anchor.
 attribute is absent, `par()` aborts with `rotostats_error_missing_replacement_attrs`. The
 `replacement` object must be produced by `replacement_level()`.
 
-**Step 1 — Compute SGP:**
+**`stat_units` guard:** `par()` aborts with `rotostats_error_stat_units_mismatch` unless
+`attr(replacement, "stat_units")` is `"raw_projected"`. Season-normalized replacement lines cannot be
+compared with raw projections, and an object without the attribute is rejected too.
 
-Call `sgp(projections, denominators, rate_conversion = rate_conversion, pool_baseline = pool_baseline, league_config = config, baseline_era = baseline[["era"]], baseline_whip = baseline[["whip"]], baseline_avg = baseline[["avg"]])` using the projections and config extracted from the `replacement` object. `baseline` entries are unpacked by name when non-NULL. Returns `sgp_[cat]` columns and `total_sgp` for all players.
+**Step 1 — Compute SGP for players and replacement lines:**
 
-All `sgp()` behavior (rate stat conversion, IP/AB weighting, ERA/WHIP negation) applies here
-without modification.
+The replacement stat lines are appended to the player projections as marked rows, and `sgp()` is
+called once on the combined frame, with `league_history`, `rate_conversion`, `pool_baseline`, the
+unpacked `baseline` entries (`era`, `whip`, `avg`) and the `rate_denominators` stored on the
+`replacement` object. A partial `baseline`, as a vector or a list, works; other names are ignored.
+Baselines have no effect under `"blended_pool"`.
 
-**Step 2 — Compute replacement SGP per category:**
+`sgp()` scores the marked rows but leaves them out of its rate-stat pools. Players and replacement
+lines are therefore scored against the same pool constants, taken from the players alone, and a
+player whose line equals the replacement line has a PAR of 0 in every category.
 
-Apply the same SGP conversion to the replacement stat line from `replacement_level()`. The
-replacement stat line is a constructed band average — it does not appear as a real player
-row. For counting stats: `replacement_sgp[c] = replacement_stat[pos, c] / denominator[c]`.
-For rate stats: apply the same `rate_conversion` method used in Step 1, using the band
-average's actual IP/AB totals. The result is a named numeric vector of replacement-level
-SGP by category and position.
+All `sgp()` behavior (rate stat conversion, volume weighting, direction of lower-is-better
+categories) applies here without modification.
+
+**Step 2 — Split the result:**
+
+The marked rows give replacement-level SGP by position and category. A replacement line is a
+constructed band average — it does not appear as a real player row.
 
 **SP/RP replacement baseline:** SP and RP always use separate replacement baselines,
 regardless of internal `sgp()` rate stat handling.
@@ -52,6 +60,10 @@ regardless of internal `sgp()` rate stat handling.
 par[i, c] = sgp[i, c] - replacement_sgp[position_of_i, c]
 total_par[i] = sum(par[i, c] for all scored categories c)
 ```
+
+Categories of the other side are `NA`, and `total_par` skips `NA`s. `sgp()` scores a `"two_way"` row
+on both sides; `par()` values it on the side of its assigned position only, and blanks the other
+side in the raw `sgp_[cat]` columns and `total_sgp` too.
 
 Where `position_of_i` is each player's valuation position, resolved upstream by
 `replacement_level()` via `position_assignments`. `par()` performs no multi-position
@@ -67,8 +79,12 @@ players' values in a 5x5 league because an additional category contributes to th
 
 **Replacement band check:** After computing `total_par`, the median `total_par` of the ±K
 symmetric band around the roster boundary (K from `replacement$params$band_width`) should
-be within `boundary_threshold` (default 1.0) of 0. Emits `cli_warn()` with the observed
-median and direction when violated. See Validation Approach for interpretation.
+be within `boundary_threshold` (default 1.0) of 0. Emits `rotostats_warning_band_check` with the
+side, the observed median and the direction when violated. Batters and pitchers are checked
+separately, so errors on the two sides cannot cancel out. The pitcher boundary is the number of SP
+and RP that `replacement_level()` flags as rostered, because `pitcher_slots` can be a single total;
+without those flags the pitcher check is skipped. Positions with too few players to reach the band
+are skipped. See Validation Approach for interpretation.
 
 **Re-apply use case:** To experiment with a different replacement level on existing data,
 call `par()` with a new `replacement` object. Since `sgp()` is called internally on each
@@ -118,7 +134,7 @@ unavailable or unreliable, `zar()` is the robust fallback.
 | SP and RP use separate replacement baselines regardless of rate stat handling inside `sgp()` | Yes | Verify that `replacement_sgp[pos, c]` uses the SP replacement line for starters and the RP replacement line for relievers |
 | Rate stat conversion is handled entirely by `sgp()` before the replacement subtraction | Yes | `par()` receives pre-converted SGP values from Step 1; rate stat logic lives in `sgp()` |
 | SGP denominators are calibrated to this league's historical data | Yes | Denominator validity is a `sgp()` concern; treated as given input here |
-| `replacement` carries `stat_units = "raw_projected"` | Yes | Guard enforced in `sgp()`; `par()` inherits by delegation. Violation → `rotostats_error_stat_units_mismatch`. Same pattern as `zar()`. |
+| `replacement` carries `stat_units = "raw_projected"` | Yes | Guard enforced in `par()`. Violation → `rotostats_error_stat_units_mismatch`. |
 | `total_par` is comparable only within a fixed league category set | No | Design choice — identical to SGP's `total_sgp` (see spec-sgp.md Q1-SGP-5). A 6x6 league adds one category to the sum; values are not cross-league comparable. |
 | Categories contribute equally and independently to `total_par` | Partially | Compute pairwise category correlations in `sgp()` output; flag high correlations (e.g., HR/RBI) as a diagnostic. Accepted simplification in SGP-based systems. |
 
@@ -134,19 +150,21 @@ par(
   boundary_threshold = 1.0,
   rate_conversion    = "blended_pool",
   pool_baseline      = "projection_pool",
-  baseline           = NULL
+  baseline           = NULL,
+  league_history     = NULL
 )
 ```
 
 | Parameter | Type | Required | Notes |
 |---|---|---|---|
 | `replacement` | replacement_level output | yes | Must carry `projections` and `config` as attributes. Produced by `replacement_level()`. Passing any other object aborts with `rotostats_error_missing_replacement_attrs`. |
-| `denominators` | named numeric | yes | SGP denominators by category. Produced by `sgp_denominators()`. Names must cover all scored categories. |
+| `denominators` | sgp_denominators output | yes | SGP denominators by category. Produced by `sgp_denominators()`. Names must cover all scored categories. |
 | `include_raw` | logical | no | Default `FALSE`. When `TRUE`, include `sgp_[cat]` and `total_sgp` columns (raw SGP before replacement subtraction) in the output. |
-| `boundary_threshold` | numeric | no | Warn when the median `total_par` of the replacement band exceeds this value (default `1.0`, one standings place). |
-| `rate_conversion` | character | no | `"blended_pool"` (default) \| `"fixed_baseline"`. Passed to the internal `sgp()` call. Controls how ERA, WHIP, and AVG are converted to standings-point units. |
+| `boundary_threshold` | numeric | no | Warn when the median `total_par` of the replacement band is further from 0 than this value (default `1.0`, one standings place). |
+| `rate_conversion` | character | no | `"blended_pool"` (default). `"fixed_baseline"` is not implemented and aborts in `sgp()`. Passed to the internal `sgp()` call. |
 | `pool_baseline` | character | no | `"projection_pool"` (default). Passed to the internal `sgp()` call. |
-| `baseline` | named numeric | no | Per-category baseline overrides for rate stat conversion. Names must match scored rate stat categories (e.g., `c(era = 3.80, whip = 1.15, avg = .265)`). Entries are unpacked by name when passing to `sgp()`. Supports any rate stat present in the league configuration. |
+| `baseline` | named numeric or list | no | Baselines for `era`, `whip` and `avg` (e.g., `c(era = 3.80)`), forwarded to `sgp()`, which uses them only with `rate_conversion = "fixed_baseline"`. |
+| `league_history` | league_history output | with `"blended_pool"` | Passed to the internal `sgp()` call for the rate-stat baselines. |
 
 **Outputs:**
 
@@ -160,10 +178,14 @@ Returns a data frame with one row per player:
 | `total_par` | numeric | Sum of `par_[cat]` across all scored categories |
 
 ```
-attr(result, "replacement_sgp") = named numeric vector of replacement-level SGP by category
+attr(result, "replacement_sgp") = list keyed by position; each element is a named numeric vector
+                                  of replacement-level SGP by category
 attr(result, "units")           = "sgp"
 attr(result, "anchor")          = "replacement"
 ```
+
+Identity columns, `rostered`, and the other attributes follow the shared layout in
+`?valuation_output`.
 
 ---
 
@@ -172,8 +194,9 @@ attr(result, "anchor")          = "replacement"
 | Condition | Handler | Class |
 |-----------|---------|-------|
 | `replacement` missing `projections` or `config` attribute | `cli_abort()` | `rotostats_error_missing_replacement_attrs` |
-| `names(denominators)` don't cover all scored categories | `cli_abort()`, names missing categories | TBD |
-| Replacement band median `total_par` exceeds `boundary_threshold` | `cli_warn()`, reports observed median and direction | TBD |
+| `attr(replacement, "stat_units")` is not `"raw_projected"` | `cli_abort()` | `rotostats_error_stat_units_mismatch` |
+| A category in `names(denominators)` is missing from `replacement$replacement_stats` | `cli_abort()`, names missing categories | `rotostats_error_category_mismatch` |
+| Replacement band median `total_par` is further from 0 than `boundary_threshold` | `cli_warn()`, reports side, observed median and direction | `rotostats_warning_band_check` |
 | Any error propagated from internal `sgp()` call | Re-raised as-is | (from sgp()) |
 
 Cross-reference `plans/error-messages.md` for class name registry.
@@ -190,7 +213,7 @@ Cross-reference `plans/error-messages.md` for class name registry.
   normalizes `total_par` to a 100-baseline scale for cross-method comparison with `zar()`).
 - **How consumed:** Higher `total_par` = more standings-point talent above the free-agent
   baseline. Players with `total_par ≤ 0` are at or below replacement — not worth rostering.
-  Pass to `dollar_values()` with `method = "sgp"` for budget allocation.
+  Pass to `dollar_values()` for budget allocation.
 - **Sensitivity:** Most sensitive near the replacement boundary. Small changes in the
   replacement-level SGP propagate to all players' `par` values. High-variance categories
   (SB, SV) produce the largest sensitivity — a single outlier replacement player in saves
@@ -252,7 +275,8 @@ For projection-based inputs, use post-2023 denominators only.
 
 **4. Positional scarcity inheritance**
 
-`par()` inherits positional adjustments from `replacement_level()`. If `replacement_level()`
+`par()` inherits per-position replacement lines from `replacement_level()`. It does not read
+`positional_adjustments`. If `replacement_level()`
 uses a global (non-positional) replacement line, PAR will systematically undervalue scarce
 positions (C, SS) and overvalue deep ones (OF, 1B). This is a `replacement_level()` design
 choice that propagates directly into PAR.
@@ -278,7 +302,7 @@ _Pending — fill in after validation harness results_
   Do not adjust `boundary_threshold` to silence the warning — the fix lives upstream in
   `replacement_level()`.
   - Median above `+boundary_threshold`: replacement level is too conservative (all PAR
-    values are inflated). Check that `n_teams` and roster slot counts in `league_config`
+    values on that side are inflated). Check that `n_teams` and roster slot counts in `league_config`
     match your league; consider increasing roster depth in `replacement_level()`.
   - Median below `-boundary_threshold`: replacement level is too aggressive (values are
     deflated). Check `n_teams` and roster slot counts in `league_config`.
@@ -289,9 +313,9 @@ _Pending — fill in after validation harness results_
   `sgp_[cat]` minus the replacement-level SGP for that category.
 - **Rate stat sign check:** Inherited from `sgp()`. Assert
   `sign(mean_ERA - player_ERA) == sign(par_era)` for all pitchers.
-- **Pipe-compatibility check:** `replacement_level(projections, config) |> par(denominators)`
+- **Pipe-compatibility check:** `replacement_level(projections, config) |> par(denominators, ...)`
   must produce output structurally identical to
-  `par(replacement_level(projections, config), denominators)`.
+  `par(replacement_level(projections, config), denominators, ...)`.
 
 **Manual diagnostics** (require a real projection vintage and human judgment):
 

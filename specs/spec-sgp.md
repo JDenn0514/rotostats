@@ -23,10 +23,11 @@ The SGP denominator for a category is the number of units of that stat a team ne
 gain to move up one place in the category standings. Calibrated from team-level season
 totals in league history.
 
-**Formula:** Controlled by `denominator_method`:
+**Formula:** Controlled by `method`:
 
 - `"ols"` **(default):** OLS regression of per-category standings rank against team
-  category totals within each year, fitted with `lm(rank ~ total)`, slopes then averaged
+  category totals within each year (standings points replace the rank when the history has a
+  `<CAT>_PTS` column), fitted with `lm(rank ~ total)`, slopes then averaged
   across years (weighted if `weights` is set). The SGP denominator for category c is
   `1 / β̂_c`, where `β̂_c` is the weighted mean of the within-year OLS slopes. The slope
   is Δrank/Δtotal; inverting gives Δtotal/Δrank — the units needed to move one standings
@@ -68,33 +69,48 @@ overrides in `category_spec`.
   inflate team-level rate stat variance — which distorts gap and OLS denominator
   estimates. Exclusion is retained for all categories on practical grounds. Override via
   `exclude_years`.
-- **IQR filter** (optional, off by default): exclude any season where a team's category
-  total is > 1.5 IQR from the league median. Controlled by `outlier_filter`.
+- **IQR filter** (optional, off by default): exclude any team-season whose category total is
+  more than 1.5 IQR outside the quartiles for that category-year. Controlled by `outlier_filter`.
 - **Per-category override:** `category_spec = cal_spec(SB = cal(years = after(2022)))`
   sets a different window for SB only; all other categories use the global `years` value.
   Year-window helpers: `after(year)`, `before(year)`, `between(y1, y2)`, `last(n)`, `"all"`.
+  Names are case-insensitive. A missing or repeated name, or one that is not a scored category,
+  aborts with `rotostats_error_invalid_category_spec`.
+- **Degenerate years** are dropped from a category under every method, with a warning: no valid
+  team, one valid team, or all teams tied. If no year is left, the denominator is `NA`.
 
 **Year weighting:** Controlled by `weights` parameter (global default) and per-category
 overrides in `category_spec`. Accepts a string shorthand, a weight constructor, or any
 `function(years_ago) → weight` for custom decay shapes. `decay_lambda` is removed as a
 standalone parameter; lambda is now a parameter of `exp_decay()`.
 
-- `"flat"` / `flat()` **(default):** All years weighted equally.
-- `"linear"` / `linear_decay()`: Weight = `year_rank / n_years`; most recent year = 1.0.
-- `exp_decay(lambda)`: Weight = `lambda ^ years_ago`. _Default λ TBD — candidates are
-  λ = 0.9 (gentle decay) and λ = 0.7 (aggressive recency). To be resolved empirically
-  (see autoresearch plan §2c)._
-- Custom: any `function(years_ago) → weight`, where `years_ago = 0` is the most recent season.
+- `"flat"` / `flat()`: All years weighted equally.
+- `"linear"` / `linear_decay()`: Weight = `year_rank / n_years`; most recent year = 1.0. The rank
+  counts the years in the window, not calendar years, so a gap (such as an excluded 2020) cannot
+  give a zero or negative weight.
+- `exp_decay(lambda)`: Weight = `lambda ^ years_ago`. The default is `exp_decay(0.9)`
+  (see Q1-SGP-2).
+- Custom: any `function(years_ago) → weight`, where `years_ago = 0` is the most recent season. It
+  must return one finite, non-negative number per year, and not zero for every usable year;
+  otherwise abort with `rotostats_error_invalid_weights`.
 - **Per-category override:** `category_spec = cal_spec(SB = cal(weights = exp_decay(0.7)))`
   applies decay to SB only; all other categories use the global `weights` value.
 
-**2023 SB structural break:** The 2023 shift ban and larger bases approximately doubled
-AL-wide SB. Handled via per-category calibration overrides (see Q1-SGP-3, closed).
+**2023 SB structural break:** The 2023 rule changes (larger bases, limits on pickoff attempts)
+raised stolen bases substantially. Handled via per-category calibration overrides (see Q1-SGP-3, closed).
 Recommended default: `SB = cal(years = after(2022), weights = exp_decay(0.7))` inside
 `category_spec`.
 
-Emits `cli_warn()` when any category's effective calibration window spans pre- and
-post-2023 with flat weighting, naming the affected category specifically.
+Emits `rotostats_warning_structural_break_flat_weights` when SB's effective calibration window
+spans pre- and post-2023 with flat weighting. No other category gives this warning.
+
+**Unusable denominators:** A denominator that would be zero, negative or infinite, including an
+OLS slope below `denom_floor`, aborts with `rotostats_error_invalid_denominator`. It would make
+SGP infinite, reversed or zero for every player.
+
+**Bootstrap:** `n_bootstrap > 0` resamples years. A category with one usable season resamples teams
+within that season instead, with `rotostats_warning_single_season_bootstrap`; those intervals leave
+out year-to-year variation.
 
 **`league_history` is required.** There is no public fallback (see Q1-SGP-8, closed).
 The purpose of SGP is calibration to a specific league's history; without that history
@@ -102,13 +118,17 @@ the method is not meaningful. Users without league history should use z-scores i
 
 **`league_history` schema:** A `league_history` object constructed via `league_history()` — see `plans/implementation/league-history-impl.md` for full schema. `sgp_denominators()` uses the `$team_season` component. Cross-validation of category column names against `config$categories` happens here at call time, not in the constructor.
 
-Returns a named numeric vector: `c(HR = 12.3, R = 18.7, RBI = 19.1, SB = 6.4, AVG = 0.0023, ...)`.
+Returns an `sgp_denominators` object that behaves like a named numeric vector:
+`c(HR = 12.3, R = 18.7, RBI = 19.1, SB = 6.4, AVG = 0.0023, ...)`.
 
-The returned vector also carries `attr(result, "rate_conversion")` set to the value of the `rate_conversion` parameter used during calibration (e.g., `"blended_pool"` or `"fixed_baseline"`). Downstream functions use this attribute to detect invalid method pairings.
+The returned object also carries `attr(result, "rate_conversion")` set to the value of the `rate_conversion` parameter used during calibration (e.g., `"blended_pool"` or `"fixed_baseline"`). Downstream functions use this attribute to detect invalid method pairings.
 
 ---
 
 ### `convert_rate_stats(league_history, baseline_era, baseline_whip, baseline_avg, projections, ...)`
+
+> **Not built yet.** `convert_rate_stats()`, and with it `rate_conversion = "fixed_baseline"`, aborts
+> with `rotostats_error_not_implemented`. The text below is a design.
 
 Transforms a `league_history` data frame: replaces ERA, WHIP, and AVG columns with
 their counting-equivalent forms (ExER, ExWH, ExH) using the Benson / Mosey formulas.
@@ -153,7 +173,18 @@ Converts projected stats into SGP units per player.
 sgp[i, c] = projected_stat[i, c] / denominator[c]
 ```
 
-**Rate stats (ERA, WHIP, AVG):** Rate stats are not additive across players; a player's
+Lower-is-better counting stats (e.g. L) are negated.
+
+**Category direction:** `league_config(inverse_categories = )`, when declared, alone decides which
+categories, rate or counting, are lower-is-better, and takes precedence over the registry's
+`direction`. Without one, rate stats use the registry's `direction` and counting stats use
+`inverse_categories()`.
+
+**Sides:** Each row is scored on its own side, read as in `replacement_level()`. Cells of the other
+side are `NA`. A `"two_way"` row is scored on both sides, and a row of unknown side in every
+category.
+
+**Rate stats (ERA, WHIP, AVG, and the rest of the registry):** Rate stats are not additive across players; a player's
 ERA contribution depends on how many innings they pitch relative to the full team pool.
 Method controlled by `rate_conversion`:
 
@@ -168,9 +199,12 @@ Method controlled by `rate_conversion`:
   of the league: SGP denominators measure gaps between teams, so the marginal effect must
   be measured on a single team's rate. Controlled by `pool_baseline`:
 
-  - `"projection_pool"` **(default):** Pool derived from the top N projected pitchers
-    (or batters for AVG) by projected playing time in the current season. Pool size is
-    derived from `league_config`:
+  - `"projection_pool"` **(default):** Pool derived from the top N projected players on the
+    category's own side, by the stat's own denominator column (IP for ERA, BB for SO/BB). Batters'
+    walks therefore never enter the SO/BB pool. Rows of unknown side join a pool only when no row is
+    known to be on that side. Players with a missing rate are left out of both pool sums, and the
+    rest are scaled to a full team's volume. `par()` marks its replacement rows, which are scored
+    but never enter a pool. Pool size is derived from `league_config`:
 
     ```
     pool_size_p = config$n_teams × sum(config$pitcher_slots)
@@ -190,22 +224,33 @@ Method controlled by `rate_conversion`:
     applied to all evaluated players (fixed-constant approximation). Approximation
     error ≈ `player_IP / (pool_IP + player_IP)` — small for relievers (~5%),
     moderate for elite starters (~15%). Smart Fantasy Baseball standard approach.
-  - `"per_player"`: Pool totals recomputed for each player by summing over all *other*
+  - `"per_player"` _(not implemented)_: Pool totals recomputed for each player by summing over all *other*
     projected pitchers / batters on an average roster. Theoretically correct; eliminates
     the fixed-constant approximation. No published community precedent; higher
     computational cost.
-  - `"universal_constants"`: Fixed historical playing-time constants (e.g., 192.5 IP
+  - `"universal_constants"` _(not implemented)_: Fixed historical playing-time constants (e.g., 192.5 IP
     per pitcher, 554.5 AB per batter). Requires no projection data at call time; least
     accurate.
 
-  All three `pool_baseline` options are tested empirically in the autoresearch plan
-  (§2e). Default is `"projection_pool"` pending empirical results. `avg_ERA` /
-  `avg_WHIP` / `avg_AVG` in all cases is the IP-weighted (ERA, WHIP) or
-  AB-weighted (AVG) mean across all teams in the most recent non-excluded year of
-  `league_history` (after applying `exclude_years`). If a user excludes 2023, for
-  example, `avg_ERA` is drawn from 2022. Emits `cli_inform()` naming the year used.
+  All three `pool_baseline` options are to be tested empirically in the autoresearch plan
+  (§2e). Default is `"projection_pool"` pending empirical results.
 
-- `"fixed_baseline"` (Zola / Benson / Mosey counting-equivalent approach):
+  **Baselines:** `avg_ERA` / `avg_WHIP` / `avg_AVG` is the mean across all teams in one year of
+  `league_history`, weighted by the stat's denominator column. The year is the most recent one
+  that `sgp_denominators()` did not exclude: `sgp()` reads `exclude_years` from the denominators
+  (`$meta$exclude_years`), and denominators that do not record it skip 2020. If a user excludes
+  2023, for example, `avg_ERA` is drawn from 2022. Emits `cli_inform()` naming the year used. When a
+  rate stat is scored and every year is excluded, abort with `rotostats_error_no_valid_years`.
+
+  The history column is the one named after the category when there is one, else the registry's
+  `source_col`. Both sides of K%, BB% or SO% therefore need their own columns (`K%_BATTER`,
+  `K%_PITCHER`); one shared column aborts with `rotostats_error_missing_required_column`.
+
+  **OPS** is the sum of an OBP marginal weighted by PA and an SLG marginal weighted by AB. Each is
+  measured against its own pool's average rather than `league_history`, whether or not OBP or SLG is
+  also scored, so `sgp_OPS` does not depend on the other categories.
+
+- `"fixed_baseline"` _(not implemented yet)_ (Zola / Benson / Mosey counting-equivalent approach):
   Converts rate stats to counting-stat equivalents using a fixed baseline, then divides
   by a denominator calibrated in those same counting-equivalent units:
   ```
@@ -233,17 +278,22 @@ Method controlled by `rate_conversion`:
 
   Roster-agnostic; no pool argument required.
 
-- `"team_ip_normalized"`: **Not recommended** — makes rankings league-depth-sensitive.
-  Retained for backward-compatibility testing only.
+- `"team_ip_normalized"` _(not implemented)_: **Not recommended** — makes rankings
+  league-depth-sensitive.
 
-_Default is `"blended_pool"`. Both `"blended_pool"` and `"fixed_baseline"` are tested
+**`rate_denominators`** changes the volume column of a built-in rate stat, or makes a scored category
+without a formula a rate stat with numerator `rate × volume` and scale 1, on the side where
+`league_config` scores it. The baseline comes from the category's own column in `team_season`, which
+also needs the volume column. An entry in a user-supplied `rate_stat_formulas` wins. OPS with any
+column but PA becomes one rate weighted by that column.
+
+**Rate stats without a formula** abort with `rotostats_error_unknown_rate_stat_formula`; they are never
+divided like counting stats. This covers stats the package recognizes by name (ISO, xwOBA, bare `K%`)
+and entries a custom registry leaves out. A rate stat scored on the side its formula does not cover,
+such as BABIP in `pitcher_categories`, aborts with the same class.
+
+_Default is `"blended_pool"`. Both `"blended_pool"` and `"fixed_baseline"` are to be tested
 empirically in the autoresearch plan (§2e)._
-
-When `sgp_denominators` output is supplied to `replacement_level()` with
-`boundary_rate_method = "sgp_pool"`, the `rate_conversion` attribute on the denominators
-is checked. If it is `"fixed_baseline"`, `replacement_level()` aborts because the
-denominator units (counting-equivalents) are incompatible with pool-blending ranking.
-(`boundary_rate_method` is a parameter in `replacement_level()`, not `sgp()`.)
 
 **`total_sgp` computation:** `total_sgp` is the direct sum of SGP across all scored
 categories — counting and rate stats alike. Both `"blended_pool"` and `"fixed_baseline"`
@@ -259,15 +309,16 @@ will be clipped to $0 in `dollar_values()` but are retained with their full valu
 `sgp()` output for diagnostic purposes.
 
 **Edge cases:**
-- Player with 0 projected IP or 0 projected AB: returns `sgp_[rate_stat] = NA` with a
-  `cli_warn()` if the category is scored. Counted stats return 0.
-- Player missing a scored category in projections: returns `NA` for that category column
-  with a `cli_warn()`. _Whether to error or warn is TBD._
-- Combo stats (OPS, SVHD, QS): use direct projection column when present; fall back to
-  component computation with `cli_warn()` when absent (see Q1-SGP-6).
+- Player with 0 or missing playing time for a rate stat their side scores: `sgp_[rate_stat] = NA`
+  with `rotostats_warning_zero_playing_time`.
+- Player without a value for a stat: `NA` in that category, without a warning.
+- Scored category with no column in `projections`: `NA` for everyone, with
+  `rotostats_warning_missing_category_column`. SVHD is derived first when SV and HLD (or HD) are
+  present.
+- `total_sgp` skips `NA`s, so it is never `NA`.
 
 Returns a data frame: one row per player, one `sgp_[cat]` column per scored category,
-plus `total_sgp` (sum across all categories, counting and rate).
+plus `total_sgp` (sum across the player's categories, counting and rate).
 
 ---
 
@@ -319,32 +370,44 @@ Smart Fantasy Baseball/FanGraphs standard and the default pending empirical comp
 ```r
 sgp_denominators(
   league_history,
-  years           = "all",
-  weights         = exp_decay(0.9),
-  method          = "ols",
-  category_spec   = NULL,
-  outlier_filter  = FALSE,
-  exclude_years   = 2020,
-  rate_conversion = "blended_pool",
-  roto_pts_col    = "roto_pts"
+  scoring_categories = NULL,
+  n_teams            = NULL,
+  years              = "all",
+  weights            = exp_decay(0.9),
+  method             = "ols",
+  category_spec      = NULL,
+  outlier_filter     = FALSE,
+  exclude_years      = 2020L,
+  inverse_categories = NULL,
+  config             = NULL,
+  rate_conversion    = "blended_pool",
+  roto_pts_col       = "roto_pts",
+  n_bootstrap        = 0L,
+  denom_floor        = 1e-9,
+  ci_level           = 0.95
 )
 ```
 
 | Parameter | Type | Required | Default | Notes |
 |-----------|------|----------|---------|-------|
-| `league_history` | `league_history` S3 object | Yes | — | Constructed via `league_history()`; `sgp_denominators()` uses the `$team_season` component. Category column names validated against `config$categories` at call time |
+| `league_history` | `league_history` S3 object | Yes | — | Constructed via `league_history()`; `sgp_denominators()` uses the `$team_season` component |
+| `scoring_categories` | character vector | No | `NULL` | Category columns. `NULL` takes the categories of `config`, or without a `config` infers them from the numeric columns of `team_season`. `YEAR`, `TEAM_ID`, `IP`, `AB`, `PA`, `TBF`, `roto_pts_col` and `<CAT>_PTS` columns are never inferred |
+| `n_teams` | integer | No | `NULL` | `NULL` counts the teams per year; a number must match every year |
 | `years` | integer, year-window helper, or `"all"` | No | `"all"` | Global calibration window applied to all categories. Year-window helpers: `after(year)`, `before(year)`, `between(y1, y2)`, `last(n)`, `"all"`. Per-category override via `category_spec` |
 | `weights` | character, weight constructor, or `function(years_ago)` | No | `exp_decay(0.9)` | Global weighting applied to all categories. String shorthands: `"flat"`, `"linear"`. Constructors: `flat()`, `linear_decay()`, `exp_decay(lambda)`. Custom: any `function(years_ago)` where `years_ago = 0` is the most recent season. Per-category override via `category_spec` |
 | `method` | character | No | `"ols"` | Denominator estimation method. One of `"ols"`, `"gap"`, `"trimmed_gap"`, `"sd"`. Global; no per-category override |
 | `category_spec` | `cal_spec` object | No | `NULL` | Per-category overrides for `years` and `weights`. Must be constructed with `cal_spec(SB = cal(...))`. Raw `list()` rejected at construction time |
-| `outlier_filter` | logical | No | `FALSE` | When `TRUE`, excludes team-season rows where a category total is > 1.5 IQR from the league median for that category-year |
+| `outlier_filter` | logical | No | `FALSE` | When `TRUE`, excludes team-season rows where a category total is more than 1.5 IQR outside the quartiles for that category-year |
 | `exclude_years` | integer or integer vector | No | `2020` | Years excluded from all calibration windows regardless of `years` setting |
 | `inverse_categories` | character vector or `NULL` | No | `NULL` | Categories whose OLS rank is direction-flipped (`n + 1 - rank(total)`) before fitting. Lower totals in these categories receive higher standings positions. Default `NULL` triggers three-layer resolution: (1) this explicit argument when non-NULL (full replacement — config is ignored); (2) `config$inverse_categories` when `config` is passed and non-NULL; (3) `intersect(scoring_categories, inverse_categories())` (package default — preserves ERA/WHIP behavior when scored). Normalized to uppercase internally. When passed explicitly, must be a subset of the effective scored-category set; otherwise aborts with `rotostats_error_invalid_inverse_categories`. Pass `character(0)` to disable all direction flips. |
-| `config` | `league_config` S3 object | No | `NULL` | Optional league configuration from [league_config()]. When non-NULL, `config$inverse_categories` is used as Layer-2 fallback when `inverse_categories` is `NULL`. No other fields of `config` are consulted by this function. |
+| `config` | `league_config` S3 object | No | `NULL` | Optional league configuration from [league_config()]. When non-NULL, `config$inverse_categories` is used as Layer-2 fallback when `inverse_categories` is `NULL`, and its categories when `scoring_categories` is `NULL`. No other fields of `config` are consulted by this function. |
 | `rate_conversion` | character | No | `"blended_pool"` | One of `"blended_pool"`, `"fixed_baseline"`. When `"fixed_baseline"`, calls `convert_rate_stats()` internally before calibration unless `league_history` already carries class `sgp_history_transformed`. Stored as `attr(result, "rate_conversion")` on the returned vector |
-| `roto_pts_col` | character | No | `"roto_pts"` | Column name in `league_history$team_season` holding total roto points. Used only for the optional standings correlation validation check |
+| `roto_pts_col` | character | No | `"roto_pts"` | Column name in `league_history$team_season` holding total roto points. The column is ignored: it is not inferred as a category or reported as unrecognized, and its values are not checked |
+| `n_bootstrap` | integer | No | `0L` | Number of bootstrap replicates for `$bootstrap_ci` |
+| `denom_floor` | numeric | No | `1e-9` | OLS slopes below it abort; years whose category variance is below it are dropped |
+| `ci_level` | numeric | No | `0.95` | Bootstrap interval level |
 
-**Returns:** Named numeric vector of SGP denominators, e.g. `c(HR = 12.3, R = 18.7, RBI = 19.1, ...)`. Carries `attr(result, "rate_conversion")` set to the `rate_conversion` value used during calibration.
+**Returns:** An `sgp_denominators` S3 object with `$denominators`, `$year_diagnostics`, `$bootstrap_ci`, `$call` and `$meta` (which records `exclude_years` for `sgp()`). `names()`, `[` and `as.numeric()` treat it as the named vector of denominators, e.g. `c(HR = 12.3, R = 18.7, RBI = 19.1, ...)`. Carries `attr(result, "rate_conversion")` set to the `rate_conversion` value used during calibration.
 
 ---
 
@@ -380,13 +443,15 @@ convert_rate_stats(
 sgp(
   projections,
   denominators,
+  league_history     = NULL,
   rate_conversion    = "blended_pool",
   pool_baseline      = "projection_pool",
   league_config      = NULL,
   baseline_era       = NULL,
   baseline_whip      = NULL,
   baseline_avg       = NULL,
-  rate_stat_formulas = NULL
+  rate_stat_formulas = NULL,
+  rate_denominators  = NULL
 )
 ```
 
@@ -394,13 +459,15 @@ sgp(
 |-----------|------|----------|---------|-------|
 | `projections` | data frame | Yes | — | Player-level projected stat lines; one row per player. Must include a column for each scored category, plus the playing-time denominator column required by each scored rate stat (e.g., `IP` when any pitcher rate stat is scored, `AB` when `AVG` is scored). A missing denominator column aborts with `rotostats_error_missing_rate_denominator_column` |
 | `denominators` | named numeric vector | Yes | — | Output of `sgp_denominators()`. Must carry `attr(denominators, "rate_conversion")`; used to detect method incompatibilities |
-| `rate_conversion` | character | No | `"blended_pool"` | One of `"blended_pool"`, `"fixed_baseline"`, `"team_ip_normalized"` (last not recommended). Should match `attr(denominators, "rate_conversion")` |
-| `pool_baseline` | character | No | `"projection_pool"` | One of `"projection_pool"`, `"per_player"`, `"universal_constants"`. Controls how the pool context is constructed for `rate_conversion = "blended_pool"`. Ignored when `rate_conversion = "fixed_baseline"` |
+| `league_history` | `league_history` S3 object | Conditional | `NULL` | Required for `"blended_pool"`. `$team_season` must have `IP` and `AB`, and each scored rate stat except OPS with its denominator column |
+| `rate_conversion` | character | No | `"blended_pool"` | Only `"blended_pool"` is implemented. `"fixed_baseline"`, `"per_player"`, `"universal_constants"` and `"team_ip_normalized"` abort with `rotostats_error_not_implemented`. Must match `attr(denominators, "rate_conversion")` |
+| `pool_baseline` | character | No | `"projection_pool"` | Only `"projection_pool"` is implemented; any other value aborts with `rotostats_error_invalid_pool_baseline` |
 | `league_config` | `league_config` S3 object | Conditional | `NULL` | Required when `pool_baseline = "projection_pool"`. Used by `pool_sizes(config)` to derive `pool_size_p` and `pool_size_h` |
 | `baseline_era` | numeric | No | `NULL` | Explicit ERA baseline for `rate_conversion = "fixed_baseline"`. Auto-derived from `projections` pool mean or `denominators` history when `NULL` |
 | `baseline_whip` | numeric | No | `NULL` | Explicit WHIP baseline. Same fallback |
 | `baseline_avg` | numeric | No | `NULL` | Explicit AVG baseline. Same fallback |
-| `rate_stat_formulas` | named list or `NULL` | No | `NULL` | Blended-pool rate-stat formula registry. `NULL` uses the built-in registry (`rate_stat_formulas()`) covering `ERA`, `WHIP`, `AVG`, `FIP`, `XFIP`, `SIERA`, `XERA`, `K/9`, `BB/9`, `HR/9`. Passing a list **fully replaces** the default registry (symmetric with `sgp_denominators()`'s `inverse_categories` override semantic). Each entry must be a five-field list: `denominator_col` (character, name of the playing-time column), `scale` (numeric; multiplier used when recomposing the blended rate from summed numerator and summed denominator), `numerator_fn` (`function(rate, denom) -> numeric`), `direction` (`"inverse"` or `"standard"`), and `pool_type` (`"pitcher"` or `"hitter"`). Malformed overrides abort with `rotostats_error_invalid_rate_stat_formula`. A scored rate-stat category not in the effective registry aborts with `rotostats_error_unknown_rate_stat_formula`. Names are uppercased during validation, but slashes in `K/9`/`BB/9`/`HR/9` are preserved |
+| `rate_stat_formulas` | named list or `NULL` | No | `NULL` | Blended-pool rate-stat formula registry. `NULL` uses the built-in registry (`rate_stat_formulas()`), listed below. Passing a list **fully replaces** the default registry (symmetric with `sgp_denominators()`'s `inverse_categories` override semantic). Each single-rate entry must be a list of five fields: `denominator_col` (character, name of the playing-time column), `scale` (numeric; multiplier used when recomposing the blended rate from summed numerator and summed denominator), `numerator_fn` (`function(rate, denom) -> numeric`), `direction` (`"inverse"` or `"standard"`), and `pool_type` (`"pitcher"` or `"batter"`), with an optional `source_col`: the projection column to read when it is not named after the category (`K%` for `K%_BATTER`). A multi-component entry (OPS) has `components`, `combine = "sum"`, `direction` and `pool_type` instead; each component is a list of its own `denominator_col`, `scale` and `numerator_fn`, named after its projection column. Column names are matched in any letter case. Malformed overrides abort with `rotostats_error_invalid_rate_stat_formula`. A scored rate-stat category not in the effective registry aborts with `rotostats_error_unknown_rate_stat_formula`. Names are uppercased during validation, but slashes in `K/9`/`BB/9`/`HR/9` are preserved |
+| `rate_denominators` | named character vector or `NULL` | No | `NULL` | Volume column of custom or built-in rate stats, as in `replacement_level()`. See `rate_denominators` under Rate stats |
 
 **Supported rate stats (default registry):**
 
@@ -408,7 +475,7 @@ sgp(
 |----------|-------------------|---------|----------------|-------------|-------------|
 | `ERA` | `IP` | 9 | `rate * IP / 9` | inverse | pitcher |
 | `WHIP` | `IP` | 1 | `rate * IP` | inverse | pitcher |
-| `AVG` | `AB` | 1 | `rate * AB` | standard | hitter |
+| `AVG` | `AB` | 1 | `rate * AB` | standard | batter |
 | `FIP` | `IP` | 1 | `rate * IP` | inverse | pitcher |
 | `XFIP` | `IP` | 1 | `rate * IP` | inverse | pitcher |
 | `SIERA` | `IP` | 1 | `rate * IP` | inverse | pitcher |
@@ -416,8 +483,23 @@ sgp(
 | `K/9` | `IP` | 9 | `rate * IP / 9` | standard | pitcher |
 | `BB/9` | `IP` | 9 | `rate * IP / 9` | inverse | pitcher |
 | `HR/9` | `IP` | 9 | `rate * IP / 9` | inverse | pitcher |
+| `SO/9` | `IP` | 9 | `rate * IP / 9` | standard | pitcher |
+| `SO/BB` | `BB` | 1 | `rate * BB` | standard | pitcher |
+| `OBP` | `PA` | 1 | `rate * PA` | standard | batter |
+| `SLG` | `AB` | 1 | `rate * AB` | standard | batter |
+| `WOBA` | `PA` | 1 | `rate * PA` | standard | batter |
+| `BABIP` | `AB` | 1 | `rate * AB` | standard | batter |
+| `K%_BATTER`, `SO%_BATTER` | `PA` | 1 | `rate * PA` | inverse | batter |
+| `BB%_BATTER` | `PA` | 1 | `rate * PA` | standard | batter |
+| `K%_PITCHER`, `SO%_PITCHER` | `TBF` | 1 | `rate * TBF` | standard | pitcher |
+| `BB%_PITCHER` | `TBF` | 1 | `rate * TBF` | inverse | pitcher |
+| `OPS` | components `OBP` (`PA`) and `SLG` (`AB`) | 1 | `rate * denominator` | standard | batter |
 
-Counting categories (HR, R, RBI, SB, SO, etc.) are not registry-driven; they remain subtractive (`(player - avg_per_player) / denom`) and are unaffected by this argument.
+The PA weight of wOBA and the AB weight of BABIP are close approximations of the stats' own
+denominators.
+
+Counting categories (HR, R, RBI, SB, SO, etc.) are not registry-driven; they are divided by the
+denominator and are unaffected by this argument.
 
 **Outputs:**
 
@@ -426,7 +508,7 @@ Returns a data frame with one row per player:
 | Column | Type | Description |
 |--------|------|-------------|
 | `sgp_[cat]` | numeric | SGP per category; one column per scored category. The category name is used exactly as scored (`` `sgp_K/9` ``) |
-| `total_sgp` | numeric | Sum of `sgp_[cat]` across all scored categories |
+| `total_sgp` | numeric | Sum of the player's `sgp_[cat]` values; `NA`s are skipped |
 
 Identity columns and attributes follow the shared layout in `?valuation_output`. `attr(denominators, "rate_conversion")` on the input denominators is consumed at call time to detect method incompatibilities; it is not copied to the output.
 
@@ -434,9 +516,9 @@ Identity columns and attributes follow the shared layout in `?valuation_output`.
 
 ## Decision This Informs
 
-- **Primary use:** Produce SGP values that feed `par()` for talent ranking and
+- **Primary use:** Produce SGP values that feed `par()` for talent ranking and, through it,
   `dollar_values()` for auction pricing
-- **Consumer:** `par()`, `dollar_values()`, and directly by users wanting raw SGP
+- **Consumer:** `par()`, and directly by users wanting raw SGP
   standings-point output
 - **How consumed:** `sgp()` output (per-player SGP) feeds `par()` — `par()` handles replacement anchoring; all SGP conversion including rate stats happens here. `sgp_denominators()` output optionally feeds `replacement_level()` when `sort_by = "sgp"`
 - **Sensitivity:** Denominator uncertainty propagates linearly into all downstream SGP,
@@ -458,9 +540,9 @@ Identity columns and attributes follow the shared layout in `?valuation_output`.
 
 **Downstream:**
 - `par()`: consumes `sgp()` output per player
-- `dollar_values()`: calls `sgp()` internally when `method = "sgp"`
+- `dollar_values()`: prices `par()` output; it does not take `sgp()` output
 - `replacement_level()`: optionally consumes `sgp_denominators()` when
-  `sort_by = "sgp"` or `boundary_rate_method = "sgp_pool"`
+  `sort_by = "sgp"` or `positional_adjustment_method = "sgp"`
 
 **Sibling functions:**
 - `par()`: the replacement-anchored extension of `sgp()`; `sgp()` is the internal
@@ -473,31 +555,37 @@ Identity columns and attributes follow the shared layout in `?valuation_output`.
 
 ## Error Handling
 
-> Error class names are assigned for conditions where the class is already known. All remaining class names are **TBD** — to be assigned consistently in `plans/error-messages.md` before `R/sgp.R` is implemented.
+The full list is in `plans/error-messages.md`.
 
 | Condition | Function | Handler | Error Class |
 |-----------|----------|---------|-------------|
-| `league_history` missing `year` or `team_id` column | `sgp_denominators()` | `cli_abort()` | TBD |
-| Scored category column absent from `league_history` | `sgp_denominators()` | `cli_abort()`, names the missing category | TBD |
+| `league_history` missing `year` or `team_id` column | `sgp_denominators()` | `cli_abort()` | `rotostats_error_missing_required_column` |
+| Scored category column absent from `league_history` | `sgp_denominators()` | `cli_abort()`, names the missing category | `rotostats_error_missing_category_column` |
+| `team_season` lacks `IP` or `AB`, a scored rate stat or its denominator column, or has one shared K%, BB% or SO% column when both sides are scored | `sgp()` | `cli_abort()` | `rotostats_error_missing_required_column` |
+| A rate stat is scored and every history year is excluded | `sgp()` | `cli_abort()` | `rotostats_error_no_valid_years` |
+| A denominator is zero, negative, infinite or `NaN` | `sgp_denominators()` | `cli_abort()` | `rotostats_error_invalid_denominator` |
+| A custom weight function returns unusable values | `sgp_denominators()` | `cli_abort()` | `rotostats_error_invalid_weights` |
 | Any element of `inverse_categories` (after uppercase normalization) not present in effective scored-category set | `sgp_denominators()` | `cli_abort()`, names offending elements and valid set | `rotostats_error_invalid_inverse_categories` |
-| `category_spec` constructed with raw `list()` instead of `cal_spec()` | `sgp_denominators()` / `cal_spec()` | `cli_abort()` at construction time | TBD |
-| `roto_pts` column absent from `league_history` | `sgp_denominators()` | `cli_inform()` — standings validation check skipped | — |
+| `category_spec` constructed with raw `list()` instead of `cal_spec()`, with missing or repeated names, or naming a category that is not scored | `cal_spec()` / `sgp_denominators()` | `cli_abort()` | `rotostats_error_invalid_category_spec` |
+| A `roto_pts_col` the caller passed is absent from `league_history` | `sgp_denominators()` | `cli_inform()` | — |
 | Column names normalized to uppercase | `sgp_denominators()` | `cli_inform()` (once), names changed columns | — |
 | Year used for `avg_ERA` / `avg_WHIP` / `avg_AVG` pool baseline | `sgp()` | `cli_inform()`, names the year used | — |
-| Baselines auto-derived from `projections` pool or `league_history` mean | `convert_rate_stats()` | `cli_inform()`, lists derived baseline values | — |
-| SVHD column absent — always derived as `SV + HLD` | `sgp()` | `rlang::inform()` with `.frequency = "once"` per session — notes definition and directs users to verify it matches their league's SVHD rules | — |
-| Effective calibration window spans pre- and post-2023 with flat weighting | `sgp_denominators()` | `cli_warn()`, names affected category | TBD |
-| Category's effective calibration window contains fewer than 3 complete seasons | `sgp_denominators()` | `cli_warn()` per affected category, names the category | TBD |
-| `NA` in a scored category column | `sgp_denominators()` | `cli_warn()`, names affected team-year pairs; those rows excluded from calibration | TBD |
-| Unrecognized column name in `league_history` | `sgp_denominators()` | `cli_warn()` (once) | TBD |
-| Year with different team count than other years | `sgp_denominators()` | `cli_warn()` | TBD |
-| OLS within-year R² < 0.80 for a category | `sgp_denominators()` | `cli_warn()`, names category and year | TBD |
-| Denominator year-over-year CV > 20% for a category | `sgp_denominators()` | `cli_warn()`, names category | TBD |
-| Player has 0 projected IP or 0 projected AB for a scored rate stat | `sgp()` | `sgp_[stat] = NA` + `cli_warn()` | TBD |
-| Player missing a scored category in `projections` | `sgp()` | `NA` for that column + `cli_warn()` | TBD |
-| QS column absent from `projections` (e.g., ZiPS) | `sgp()` | `cli_warn()` + `NA` for all QS rows | TBD |
+| Baselines auto-derived from `projections` pool or `league_history` mean _(planned)_ | `convert_rate_stats()` | `cli_inform()`, lists derived baseline values | — |
+| SVHD column absent — derived as `SV + HLD` | `sgp()` | `rlang::inform()` with `.frequency = "once"` per session — notes definition and directs users to verify it matches their league's SVHD rules | — |
+| SB's effective calibration window spans pre- and post-2023 with flat weighting | `sgp_denominators()` | `cli_warn()` | `rotostats_warning_structural_break_flat_weights` |
+| Category's effective calibration window contains fewer than 3 complete seasons | `sgp_denominators()` | `cli_warn()` per affected category, names the category | `rotostats_warning_thin_calibration_window` |
+| `NA` in a scored category column | `sgp_denominators()` | `cli_warn()`, names affected team-year pairs; those rows excluded from calibration | `rotostats_warning_na_category_value` |
+| A category-year has no valid team, one valid team, or only tied teams | `sgp_denominators()` | `cli_warn()`; year dropped | `rotostats_warning_empty_category_year`, `rotostats_warning_too_few_teams`, `rotostats_warning_zero_variance_category` |
+| No year is left for a category | `sgp_denominators()` | `cli_warn()`; denominator is `NA` | `rotostats_warning_no_valid_years` |
+| `n_bootstrap > 0` with one usable season | `sgp_denominators()` | `cli_warn()` | `rotostats_warning_single_season_bootstrap` |
+| Unrecognized column name in `league_history` | `sgp_denominators()` | `cli_warn()` (once) | `rotostats_warning_unrecognized_column` |
+| Year with different team count than other years | `sgp_denominators()` | `cli_warn()` | `rotostats_warning_uneven_team_counts` |
+| OLS within-year R² < 0.80 for a category | `sgp_denominators()` | `cli_warn()`, names category and year | `rotostats_warning_low_r_squared` |
+| Denominator year-over-year CV > 20% for a category | `sgp_denominators()` | `cli_warn()`, names category | `rotostats_warning_high_denominator_cv` |
+| Player has 0 or missing playing time for a scored rate stat | `sgp()` | `sgp_[stat] = NA` + `cli_warn()` | `rotostats_warning_zero_playing_time` |
+| Scored category column absent from `projections` (e.g., QS from ZiPS) | `sgp()` | `NA` for that column + `cli_warn()` | `rotostats_warning_missing_category_column` |
 | User-supplied `rate_stat_formulas` override is not a named list, has a non-list entry, is missing a required field, or has an invalid field type/value | `sgp()` (via `.validate_rate_stat_formulas()`) | `cli_abort()`, names the offending entry/field | `rotostats_error_invalid_rate_stat_formula` |
-| A scored rate-stat category has no entry in the effective `rate_stat_formulas` registry (typo or missing from a user override) | `sgp()` | `cli_abort()`, names the unknown category | `rotostats_error_unknown_rate_stat_formula` |
+| A scored rate stat has no entry in the effective `rate_stat_formulas` registry; is scored on the side its formula does not cover; or is named in `rate_denominators` but listed for neither side by `league_config` | `sgp()` | `cli_abort()`, names the unknown category | `rotostats_error_unknown_rate_stat_formula` |
 | A rate-stat category's required playing-time denominator column (e.g., `IP`, `AB`) is absent from `projections` | `sgp()` | `cli_abort()`, names the missing column and the dependent category | `rotostats_error_missing_rate_denominator_column` |
 
 ---
@@ -578,7 +666,8 @@ naming that category specifically.
 
 **Decision:** Two methods supported — `"blended_pool"` (default) and `"fixed_baseline"`.
 Both produce rate stat SGP in standings-point units, directly summable with counting stats.
-`"team_ip_normalized"` retained for backward-compatibility testing only.
+`"team_ip_normalized"` retained for backward-compatibility testing only. So far only
+`"blended_pool"` is implemented.
 
 - `"blended_pool"`: Smart Fantasy Baseball / FanGraphs standard. Player blended into
   average team pool; marginal ERA/WHIP/AVG delta divided by SGP denominator. Requires
@@ -611,15 +700,14 @@ when absent. Per-stat behavior:
 
 | Stat | Behavior |
 |------|----------|
-| OPS | Direct column — present in all sources; use as-is |
-| SVHD | Always derived as `SV + HLD` — absent from all projection sources. `rlang::inform()` with `.frequency = "once"` on first call per session, noting the definition and directing users to verify it matches their league's SVHD rules |
+| OPS | Computed from `OBP` (by `PA`) and `SLG` (by `AB`) as two marginals, because the two parts have different denominators. The `OPS` column is not read. If a component or its denominator column is absent, `NA` for everyone with `rotostats_warning_missing_category_column` |
+| SVHD | Direct column when available; otherwise derived as `SV + HLD`. `rlang::inform()` with `.frequency = "once"` on first call per session, noting the definition and directing users to verify it matches their league's SVHD rules |
 | QS | Direct column when available (Steamer, ATC); `cli_warn()` + `NA` when absent (ZiPS) |
 
 **Rationale:** Direct projection columns are authoritative — projection systems have already
 made their own methodological choices. Re-deriving from components introduces a second
 opportunity for error and can produce values that diverge from the source's intent. The
-one-time SVHD inform is warranted because SVHD is never a direct column (always derived)
-and hold eligibility criteria vary across statistical providers — for example,
+one-time SVHD inform is warranted because hold eligibility criteria vary across statistical providers — for example,
 Baseball-Reference and MLB.com award holds for early-inning entries while BIS, STATS, and
 Elias do not. Users should verify that their projection source and league history use the
 same hold definition, as mismatches will distort denominator calibration. Note: `HLD` and
@@ -652,7 +740,7 @@ Canonical category names: `HR`, `R`, `RBI`, `SB`, `AVG`, `ERA`, `WHIP`, `K`, `W`
 
 | Column | Type | Description |
 |--------|------|-------------|
-| `roto_pts` | `<numeric>` | Team's total roto points for the season. Name configurable via `roto_pts_col` argument. Used for standings correlation validation check only — not used in denominator computation. |
+| `roto_pts` | `<numeric>` | Team's total roto points for the season. Name configurable via `roto_pts_col` argument. Ignored: naming it only keeps it from being taken for a category. |
 | `{category}_pts` | `<numeric>` | Per-category roto points (e.g., `HR_pts`, `SB_pts`). Auto-detected by naming convention. When present, used as `standings_pos` in method data frames — handles ties and non-integer scoring correctly. When absent, `standings_pos` is derived from `rank(total, ties.method = "average")` within each year. |
 
 **Column naming:** Names are silently normalized to uppercase before processing. A
@@ -664,7 +752,7 @@ one-time `cli_inform()` is emitted if any column names were changed.
 |-----------|----------|
 | Missing `year` or `team_id` | `cli_abort()` |
 | Scored category column absent | `cli_abort()`, names the missing category |
-| `roto_pts` absent | `cli_inform()` — standings validation check skipped |
+| A `roto_pts_col` the caller passed is absent | `cli_inform()` |
 | Unrecognized column name | `cli_warn()` once |
 | Year with different team count than others | `cli_warn()` |
 | `NA` in a category column | `cli_warn()`, names affected team-year pairs; those rows excluded from calibration |
@@ -672,7 +760,8 @@ one-time `cli_inform()` is emitted if any column names were changed.
 **Correction to prior spec:** The previous draft stated that `standings_finish` is required
 for the gap method. This was incorrect. The gap method derives per-category team order
 from the category totals directly — it requires only the category total columns. Overall
-standings data (`roto_pts`) is optional and used solely for the validation sanity check.
+standings data (`roto_pts`) is optional and not used. An earlier draft described a check of the
+denominators against it; no rule for that check was ever chosen, and none is performed.
 
 ---
 
@@ -708,8 +797,8 @@ OLS regression denominator estimator is biased upward (flagged as F3); confirm g
 method implementation is not using OLS under the hood._
 
 **Audit target — `replacement_level()` internal `sgp()` call:** When `sort_by = "sgp"`,
-`replacement_level()` calls `sgp()` internally to rank players. Confirm that this call
-does **not** pass a `replacement` argument. Replacement level should be identified from
+`replacement_level()` calls `sgp()` internally to rank players. `sgp()` has no `replacement`
+argument, and must not get one for this call. Replacement level should be identified from
 raw total SGP (projected stats / denominators), not from PAR — using `replacement` here
 would be both circular (the replacement band doesn't exist yet) and wrong (it would rank
 players by value-above-replacement rather than absolute quality, shifting which players

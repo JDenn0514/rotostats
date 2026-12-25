@@ -11,9 +11,11 @@ rotostats provides statistics and player valuations for rotisserie baseball auct
 | Phase | Status | Notes |
 |-------|--------|-------|
 | Phase 0 — Initial scaffold | ✅ Done | Skeleton created |
-| Phase 1 — Core functions | 🔜 Next | See `plans/` |
+| Phase 1 — Core functions | ✅ Done | Projections, league setup, SGP denominators, replacement level, `sgp()`, `par()`, `zaa()`, `zar()`, `pvm()`, `dollar_values()`, keeper prices |
+| Function audit fixes | ✅ Done | Tracked in issue #70; see `NEWS.md` |
+| Phase 2 — Open items | 🔜 Next | See `plans/follow-ups.md`; designs for options not built yet are in `specs/spec-replacement-*.md` |
 
-**Next action:** Define core functions and begin Phase 1.
+**Next action:** Work through `plans/follow-ups.md`, starting with a full run of `inst/simulations/replacement-mc.R` (item 5).
 
 ---
 

@@ -18,23 +18,24 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' Computes per-position replacement-level stat lines that serve as the
 #' zero-dollar baseline for PAR (Points Above Replacement) — the direct
 #' analog of WAR in rotisserie auction valuation.  A player who projects to
-#' exactly replacement level at their position has \$0 value; positive PAR
+#' exactly replacement level at their position has $0 value; positive PAR
 #' drives auction dollar values.
 #'
 #' The roster boundary at each position is the player at rank
 #' `n_teams × roster_slots[pos]` in the sorted projection pool.  A symmetric
 #' boundary band of ±K players around the boundary smooths cliff effects from
-#' individual projection outliers.  Cliff detection truncates the band at
-#' genuine talent gaps.  An internal iteration loop (controlled by
-#' `max_iter` and `tol`) resolves the circularity between player ranking and
-#' replacement level when `sort_by = "sgp"` or `multi_pos = "highest_par"`.
+#' individual projection outliers.  Cliff detection can truncate the band at a
+#' large talent gap; it does not run with the default settings.  Rankings,
+#' position assignments and replacement lines depend on one another, so the
+#' calculation is repeated until they settle (see `max_iter` and `tol`).
 #'
 #' @param projections A data frame with one row per projected player.
 #'   Required columns: `player_id`, `player_name`, `pos_eligibility`,
-#'   `team`, `league`, plus one column per scored category in `config$categories`.
-#'   Pitcher rows require `IP`; batter rows require `AB` when `AVG`, `OBP`, or
-#'   `SLG` is a scored category.  Column names are normalized to uppercase at
-#'   entry (no message emitted).  `pos_eligibility` is pipe-delimited
+#'   `league`, plus one column per scored category in `config$categories`.  Also
+#'   `IP` when pitcher categories are scored, `AB` when a batter rate stat is
+#'   scored, and the volume column behind each scored rate stat, such as `PA` for
+#'   `OBP` ([rate_stat_denominators()]).  Column names are matched in any letter
+#'   case.  `pos_eligibility` is pipe-delimited
 #'   (`"C"`, `"1B|3B"`, `"SP|RP"`); commas and slashes are converted to pipes.
 #'   The first entry is the primary position.
 #'   `league` must be `"AL"` or `"NL"`.  Rows with no league (`NA` or blank),
@@ -114,7 +115,7 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   `sort_by = "sgp"`; `league_history` then needs a column for the stat and one
 #'   for its volume.
 #' @param league_history A `league_history` object from `league_history()`
-#'   or `NULL`.  Passed to [sgp()] when `sort_by = "sgp"`.  With
+#'   or `NULL`.  Required when `sort_by = "sgp"`, which passes it to [sgp()].  With
 #'   `verbose = TRUE`, also used to warn when the projections' team IP or AB is
 #'   far from the league's past seasons, or when names in its `prices` are not in
 #'   `projections`.
@@ -226,7 +227,7 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'
 #' @return A named list with elements:
 #'   \describe{
-#'     \item{`replacement_stats`}{data.frame — one row per position (positions
+#'     \item{`replacement_stats`}{Tibble with one row per position (positions
 #'       with `roster_slots > 0`, plus SP and RP).  Columns: `position`,
 #'       one column per scored category, the volume columns behind the scored
 #'       rate stats (`IP` for pitcher rows; `AB`, `PA`, `TBF`, `BB` as
@@ -235,7 +236,7 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'     \item{`positional_adjustments`}{Named numeric vector of scarcity
 #'       premiums by position; positive means scarce.  `NULL` when
 #'       `positional_adjustment_method = "sgp"` and `max_iter = 1`.}
-#'     \item{`cliff_metric`}{data.frame — one row per position with columns
+#'     \item{`cliff_metric`}{Tibble with one row per position and columns
 #'       `position`, `cliff_detected`, `cliff_location`, `cliff_magnitude`,
 #'       `swingman`, `n_band_players`.  With the players below the boundary
 #'       sorted best to worst on the cliff stat, `cliff_location` is the place of
@@ -243,8 +244,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'       gap in units of the stat, for every `cliff_method`.}
 #'     \item{`two_way_players`}{Character vector of `player_id`s with PAR > 0
 #'       in both batter and pitcher roles.}
-#'     \item{`pool_diagnostics`}{List with `position_sd_ratio`: named numeric
-#'       vector of within-position SD / global SD per scored category.  SP and
+#'     \item{`pool_diagnostics`}{List with `position_sd_ratio`: a list by
+#'       position of within-position SD / global SD per scored category.  SP and
 #'       RP each use the pitchers in that role.}
 #'     \item{`method`}{`"boundary_band"`.}
 #'     \item{`params`}{Named list — convergence info, band/cliff settings,
@@ -1374,7 +1375,7 @@ replacement_level <- function(
 #' @section Trimming:
 #' Batters and pitchers are trimmed separately.  Each scored stat is put in
 #' standard deviations of the $1 players on that side, with lower-is-better
-#' stats ([inverse_categories()]) turned around, and averaged into one score per
+#' stats turned around, and averaged into one score per
 #' player.  A rate stat counts as its distance from the average rate times playing
 #' time, or as it is when the volume column is missing.  `trim_method` then removes
 #' players whose score is too high.
@@ -1383,6 +1384,13 @@ replacement_level <- function(
 #' do have, and a stat that is the same for everyone is ignored.  Players
 #' without any scored stat are never trimmed.  Where the IQR or MAD of the
 #' scores is 0, their standard deviation sets the limit instead.
+#'
+#' @section Lower-is-better stats:
+#' Trimming and positional adjustments treat the stats in [inverse_categories()]
+#' as lower-is-better.  This function takes no league configuration, so there is
+#' no way to add others: L, BS, and walks or home runs allowed under the names BB
+#' and HR count as higher-is-better.  Replacement lines are averages and don't
+#' depend on direction.
 #'
 #' @param prices A data frame of historical auction results.  Required columns:
 #'   `year`, `player_name`, `price`, `pos_eligibility` (pipe-delimited,

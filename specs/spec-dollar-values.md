@@ -1,6 +1,6 @@
 # Metric Spec: Auction Dollar Values (`dollar_values()`)
 
-> **Status:** Ready to build, in two stages
+> **Status:** Built, in two stages
 > **Last revised:** 2026-12-24
 
 ## Purpose
@@ -29,10 +29,6 @@ Out of scope: `calibrate_budget_split()` and a simulation study (the function is
 - **Leave unchanged:** the behavior of the valuation functions, `replacement_level()`, and
   `league_config()`, apart from the stage 2 keeper settings. `budget_split` already exists there, validated, with default `0.60`.
   Report a bug found in them instead of changing results as part of this work.
-
-The roxygen comments in `R/replacement.R` say `dollar_values()` takes a `replacement_fn`
-argument and supplies `position_assignments` on later passes. Neither is part of this
-design; correct those comments.
 
 ---
 
@@ -146,15 +142,18 @@ dollars[pitchers]   <- 1 + alloc_p * val[pitchers] / sum(val[pitchers])
 dollars[!rostered]  <- 0
 ```
 
+In a league that scores no categories on one side, that side's rostered rows cost $1 each and the
+other side gets the rest of the budget, whatever `budget_split` or PVM's weights say.
+
 It follows that, apart from floating-point error:
 
 - prices sum to `total_budget`;
-- hitters receive exactly `split` of it;
+- hitters receive exactly `split` of it, when both sides are scored;
 - every rostered row costs at least $1, and rows at or below replacement cost exactly $1.
 
-Dividing within each side matters for PVM. `total_pvm` sums to 1 over all returned rows,
-unrostered ones included, so dividing by the sum over all rostered players would move money
-between the sides. On test data that gave hitters 54% where the weights called for 60%.
+Dividing within each side keeps the split exact for PVM too. `total_pvm` sums to 1 over rostered
+players with `sub_replacement = "clip"`, but not with `"negative"`, where dividing across the sides
+would move money between them.
 Clipping at 0 matters too: `pvm(sub_replacement = "negative")` returns negative totals.
 
 ### Step 4: Attribute the price to categories (`include_cat = TRUE`)
@@ -191,8 +190,8 @@ Checks run in this order. All classes are registered in `plans/error-messages.md
 | A valuation's categories differ from the config's | `rotostats_error_category_mismatch` |
 | List elements differ in players, order, or `rostered` | `rotostats_error_valuation_mismatch` |
 | Unnamed list (warning) | `rotostats_warning_unnamed_valuation_list` |
-| `alloc_h <= 0` or `alloc_p <= 0` | `rotostats_error_negative_allocatable_budget` |
-| `sum(val)` is 0 for the rostered hitters or pitchers | `rotostats_error_zero_pool` |
+| `alloc_h <= 0` or `alloc_p <= 0` on a side that is scored | `rotostats_error_negative_allocatable_budget` |
+| `sum(val)` is 0 for the rostered hitters or pitchers of a scored side | `rotostats_error_zero_pool` |
 
 Because `zaa()` output has a valid `units` but the wrong `anchor`, it reports the anchor
 error, which tells the user what to do.
@@ -300,8 +299,8 @@ Their salary still counts. Those with no row are named in
 make room for them: about one extra player near $1 stays priced for each, which moves only a
 few dollars.
 
-`keepers` supplied while `config$keeper` is `FALSE` aborts with
-`rotostats_error_keeper_config_missing`. A missing `player_id` or salary column aborts with
+`keepers` supplied while `config$keeper` is `FALSE`, which `keeper = list(is_keeper = FALSE)` also
+means, aborts with `rotostats_error_keeper_config_missing`. A missing `player_id` or salary column aborts with
 `rotostats_error_missing_keeper_columns`.
 
 ### Tests

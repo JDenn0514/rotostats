@@ -23,9 +23,8 @@
 #' The replacement-band z-score is derived by applying the distribution
 #' parameters stored in \code{attr(zaa_result, "distribution")} (mean, sd,
 #' sd_vol) directly to the band-average stat line from
-#' \code{replacement$replacement_stats}. Rate stats (ERA/WHIP family and AVG)
-#' use volume weighting (IP for ERA/WHIP-family; AB for AVG) identical to the
-#' treatment in [zaa()]. The replacement player is never passed through
+#' \code{replacement$replacement_stats}. Rate stats are weighted by volume as
+#' in [zaa()]. The replacement player is never passed through
 #' [zaa()] — the distribution is computed once from the rostered players.
 #' Unrostered players are scored against the same distribution and replacement
 #' line, so they keep a row and a value. See Pool definition in [zaa()] for what
@@ -46,8 +45,7 @@
 #'
 #' @param replacement A \code{replacement_level} output object produced by
 #'   [replacement_level()]. Must carry \code{attr(., "projections")} and
-#'   \code{attr(., "config")} as non-NULL attributes. Must NOT have been
-#'   produced with \code{multi_pos = "all"}.
+#'   \code{attr(., "config")} as non-NULL attributes.
 #' @param include_raw Logical scalar. Default \code{FALSE}. When \code{TRUE},
 #'   include \code{zaa_<cat>} and \code{total_zaa} columns (raw z-scores above
 #'   average, before replacement subtraction) in the output. Column order is
@@ -83,10 +81,9 @@
 #' not encode direction; consumers must respect this convention.
 #'
 #' @section Rate-stat volume weighting:
-#' Replacement-band z-scores for ERA/WHIP-family stats use the band-average
-#' IP from \code{replacement$replacement_stats}. Replacement-band z-scores for
-#' AVG use the band-average AB. This mirrors the volume-weighting treatment
-#' applied by [zaa()] to individual players.
+#' Replacement-band z-scores of rate stats use the band-average volume from
+#' \code{replacement$replacement_stats}: IP for ERA and WHIP, AB for AVG, PA for
+#' OBP. This mirrors the volume weighting [zaa()] applies to individual players.
 #'
 #' @examples
 #' config <- league_config(

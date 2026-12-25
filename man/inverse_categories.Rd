@@ -14,8 +14,7 @@ to override for a specific league.
 \description{
 Returns the character vector of scoring categories where a lower value
 corresponds to better standings performance (lower-is-better categories).
-Used as the Layer-3 fallback in \code{\link[=sgp_denominators]{sgp_denominators()}} when neither a
-per-call override nor a \code{\link[=league_config]{league_config()}} declaration is present.
+Used wherever \code{\link[=league_config]{league_config()}} declares no set of its own.
 }
 \details{
 The built-in list covers pitcher ratio stats (ERA, WHIP, FIP, XFIP,
@@ -30,6 +29,7 @@ custom set via
 this list in \code{\link[=sgp_denominators]{sgp_denominators()}}, \code{\link[=sgp]{sgp()}}, \code{\link[=par]{par()}}, \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}},
 \code{\link[=pvm]{pvm()}} and \code{\link[=replacement_level]{replacement_level()}}, so include every lower-is-better
 category the league scores (e.g. \code{c("ERA", "WHIP", "L")}).
+\code{\link[=replacement_from_prices]{replacement_from_prices()}} takes no configuration and always uses this list.
 }
 \examples{
 inverse_categories()

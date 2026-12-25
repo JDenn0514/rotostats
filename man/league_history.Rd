@@ -26,7 +26,8 @@ components \verb{$team_season} and \verb{$prices} (NULL if not supplied).
 \description{
 Builds a validated S3 list that holds team-season category totals and,
 optionally, historical auction prices. Passed as \code{league_history} to
-\code{\link[=sgp_denominators]{sgp_denominators()}} and \code{replacement_level()}. Construct once and reuse.
+\code{\link[=sgp_denominators]{sgp_denominators()}}, \code{\link[=sgp]{sgp()}}, \code{\link[=par]{par()}} and \code{\link[=replacement_level]{replacement_level()}}. Construct
+once and reuse.
 
 Holds only historical data. Window and exclusion choices remain as
 arguments on the consumer (\code{exclude_years}, \code{outlier_filter}, \code{years}).

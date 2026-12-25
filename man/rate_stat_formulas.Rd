@@ -7,50 +7,70 @@
 rate_stat_formulas()
 }
 \value{
-A named list. Names are uppercase rate-stat category names (with
-\code{K/9}, \code{BB/9}, \code{HR/9} kept in their canonical slashed form); values are
-five-field lists as documented in Details.
+A named list. Names are uppercase rate-stat category names, such as
+\code{ERA}, \code{K/9} and \verb{K\%_BATTER}; values are lists as described in Details.
 }
 \description{
-Returns the named list of blended-pool formula descriptors consumed by
-\code{\link[=sgp]{sgp()}} for linear rate stats. Each entry describes how to turn a player's
-per-IP, per-AB or per-PA rate into a poolable numerator, how to blend the player
-into the team pool, and which direction (higher-is-better vs lower-is-
-better) the resulting SGP takes.
+Returns the named list of formulas that \code{\link[=sgp]{sgp()}} uses to turn rate stats into
+standings points. Each entry says which playing-time column weights the rate,
+how to blend a player into an average team, and whether higher or lower is
+better.
 }
 \details{
-Each entry is a list with five fields:
+\subsection{Single-rate entries}{
+
+Every entry except OPS is a list with these fields. All but \code{source_col} are
+required.
 
 \describe{
 \item{\code{denominator_col}}{Character scalar. Name of the playing-time
 column in \code{projections} used both as numerator weight and as pool
-denominator (e.g., \code{"IP"} for pitcher rate stats, \code{"AB"} for AVG).}
+denominator (e.g., \code{"IP"} for ERA, \code{"AB"} for AVG, \code{"PA"} for OBP).}
 \item{\code{scale}}{Numeric scalar. Multiplicative factor applied when
 recomposing the blended rate from the summed numerator and summed
-denominator. For ERA and the per-9 stats the scale is \code{9}; for WHIP,
-AVG, FIP, xFIP, SIERA, xERA, wOBA, and BABIP the scale is \code{1}.}
+denominator. For ERA and the per-9 stats the scale is \code{9}; for all others
+it is \code{1}.}
 \item{\code{numerator_fn}}{Function \verb{function(rate, denom) -> numeric}.
 Turns a player's rate and playing-time values into the poolable
 numerator (e.g., \code{ER = ERA * IP / 9}).}
 \item{\code{direction}}{Character scalar. Either \code{"inverse"} (lower is
-better — ERA, WHIP, FIP, xFIP, SIERA, xERA, BB/9, HR/9) or
-\code{"standard"} (higher is better — AVG, K/9). Controls the subtraction
-order in the blended-pool SGP formula.}
-\item{\code{pool_type}}{Character scalar. Either \code{"pitcher"} (pool sized from
-\code{pool_sizes(config)$pitchers} and selected by descending IP) or
-\code{"batter"} (pool sized from \code{pool_sizes(config)$batters} and selected
-by descending AB or the entry's \code{denominator_col}). The pool holds only
-players on that side.}
+better, such as ERA) or \code{"standard"} (higher is better, such as AVG).
+\code{inverse_categories} in \code{\link[=league_config]{league_config()}} overrides it when declared.}
+\item{\code{pool_type}}{Character scalar. Either \code{"pitcher"} or \code{"batter"}: the
+side the stat is scored on. The pool holds the players on that side with
+the most \code{denominator_col}, as many as the league rosters.}
+\item{\code{source_col}}{Optional character scalar. The column of \code{projections}
+that holds the rate, when it is not named after the category. For example
+\verb{K\%_BATTER} and \verb{K\%_PITCHER} both read \code{"K\%"}.}
+}
+Column names are matched in any letter case.
 }
 
-\code{source_col} is optional: the projection column to read when it is not named
-after the category (e.g., \code{"K\%"} for \verb{K\%_BATTER}). OPS has \code{components}, one
-entry each for OBP and SLG, and \code{combine} in place of the first three fields.
-Column names are matched in any letter case.
+\subsection{Multi-component entries}{
+
+OPS is a sum of rates with different denominators, so its entry has
+\code{components} in place of \code{denominator_col}, \code{scale} and \code{numerator_fn}. An
+entry of this kind needs all four fields:
+\describe{
+\item{\code{components}}{Named list with one element per component. Each name is
+the component's column in \code{projections} (\code{OBP} and \code{SLG}), and each element
+is a list of that component's own \code{denominator_col}, \code{scale} and
+\code{numerator_fn}.}
+\item{\code{combine}}{How the components are put together. Must be \code{"sum"}.}
+\item{\code{direction}, \code{pool_type}}{As above, for the stat as a whole.}
+}
+\code{\link[=sgp]{sgp()}} computes each component's effect on the team and adds them up. The
+stat's own column is not read.
+}
+
+\subsection{Approximate weights}{
 
 wOBA is weighted by PA and BABIP by AB, as in \code{\link[=rate_stat_denominators]{rate_stat_denominators()}}.
 Both are close to, but not exactly, the stat's own denominator. The built-in
 entries for both are for batters.
+}
+
+\subsection{Custom registries}{
 
 Pass a list of the same shape as \code{rate_stat_formulas} to \code{\link[=sgp]{sgp()}} to
 \strong{fully replace} the default registry (for instance to add a custom
@@ -59,8 +79,15 @@ with \code{\link[=sgp_denominators]{sgp_denominators()}}'s \code{inverse_categor
 defines the entire effective set, not an augmentation of the package
 default. Pass \code{NULL} (the default) to use the package registry.
 }
+}
 \examples{
 rate_stat_formulas()[["ERA"]]
+
+# source_col: the category and its column have different names
+rate_stat_formulas()[["K\%_BATTER"]]$source_col
+
+# components: OPS is OBP weighted by PA plus SLG weighted by AB
+names(rate_stat_formulas()[["OPS"]]$components)
 
 }
 \seealso{

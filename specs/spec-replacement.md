@@ -27,7 +27,7 @@ discount constants.
 **Boundary method:** Controlled by `boundary_method`:
 
 - `"head_count"` (default): The roster boundary is determined by player count as above.
-- `"playing_time"`: The replacement-level player is the one whose cumulative projected PA
+- `"playing_time"` _(not implemented yet)_: The replacement-level player is the one whose cumulative projected PA
   (hitters) or IP (pitchers) crosses the total league deployment threshold
   (`n_teams × roster_slots × mean_PA_per_slot`). Playing time is an input variable rather
   than a derived quantity, so no circularity is introduced. Use for projection vintages with
@@ -35,8 +35,14 @@ discount constants.
 
 **Boundary band:** Rather than a single boundary player, a symmetric band of ±K players
 around the boundary is used. The replacement stat line for each counting stat is the mean of
-players in the band; ERA/WHIP are IP-weighted means; AVG is computed as `sum(H) / sum(AB)`
-across band players. This smooths cliff effects from individual outlier projections.
+players in the band; a rate stat is the mean weighted by its volume column (IP for ERA and
+WHIP, AB for AVG; see Rate stat denominators). This smooths cliff effects from individual
+outlier projections.
+
+**Missing stats:** A player whose value is `NA`, `NaN` or infinite is left out of that stat
+only. A rate is weighted by the playing time of the players who have the rate. When nobody in
+the band has a value, the line is `NA`, never 0. One `rotostats_warning_missing_stat` per call
+lists the affected stats and positions, counting only players averaged into a returned line.
 
 Default K = 3 (band of 7 players). Override via `band_width` or `replacement_params$band_width_K`.
 
@@ -160,13 +166,13 @@ if (abs(check) > 1e-6) cli::cli_abort("rotostats_error_zero_sum_violation", ...)
 ```
 
 `primary_hitter_slots` = {C, 1B, 2B, 3B, SS, OF, DH} — UTIL, MI, CI excluded. DH is
-included for AL/mixed leagues and excluded for NL-only. Positions with `roster_slots = 0`
+included in every league type when it has a slot. Positions with `roster_slots = 0`
 contribute nothing. `pitcher_slots` = {SP, RP}.
 
 Hitters and pitchers are computed separately because their distributions are drawn from
 different pools and are not on a common scale.
 
-UTIL, MI (middle infield), CI (corner infield), and DH are combo slots — they have no
+UTIL, MI (middle infield), and CI (corner infield) are combo slots — they have no
 independent replacement pool and no independent positional adjustment. Players filling any
 combo slot receive the scarcity premium of their assigned position from `position_assignments`.
 The roster slot they occupy is irrelevant to valuation; every player has exactly one
@@ -181,8 +187,15 @@ gets the rest, so 9 gives 5 SP and 4 RP. Boundaries, rostered flags and position
 all use this split.
 
 If projection data includes an explicit SP/RP role column, it is used directly. If no role
-column is present, pitchers are classified by projected IP: IP ≥ `sp_ip_threshold` (default
-100) → SP; IP < `sp_ip_threshold` → RP.
+column is present, a pitcher eligible at SP is an SP and one eligible only at RP is an RP. The
+rest (bare `"P"`) are classified by projected IP: IP ≥ `sp_ip_threshold` (default 100) → SP;
+lower or missing IP → RP.
+
+**Batter or pitcher:** `player_type` decides which side a row is on, in any letter case. Without
+it, a row eligible at SP, RP or P is a pitcher and any other row a batter. A batter row ignores
+its pitching eligibility and the reverse. A single `"two_way"` row is valued as a pitcher when
+it has pitching eligibility; use one row per side to value both. `zaa()`, `zar()`, `par()`,
+`pvm()` and `sgp()` read a row's side the same way.
 
 All diagnostic output — inference warnings, swingman flags, name match failures, and team
 total divergence notices — is controlled by `verbose` (default `FALSE`).
@@ -194,9 +207,8 @@ mean ERA/WHIP by > 0.10, a `verbose`-gated note is emitted. No behavioral change
 **Rate stat ranking:** The ranking composite uses IP/AB-weighted rate stat contributions.
 Method controlled by `boundary_rate_method`:
 
-- `"raw_ip"` (default): Raw IP-weighted rate-stat differences with no league-depth denominator.
-  Rankings are league-depth-independent — a pitcher of fixed quality ranks identically in a
-  10-team and 15-team league.
+- `"raw_ip"` (default): Volume-weighted rate-stat differences with no league-depth denominator.
+  Every rate stat is converted this way, then z-scored in the ranking pool like a counting stat.
 
   ```
   ERA_contribution  = (repl_ERA  − pitcher_ERA)  × pitcher_IP
@@ -204,7 +216,16 @@ Method controlled by `boundary_rate_method`:
   AVG_contribution  = (player_AVG − repl_AVG)    × player_AB
   ```
 
-- `"sgp_pool"`: Todd Zola's SGP fixed-baseline-pool approach (Smart Fantasy Baseball). The
+  **Which replacement rate:** pass 1 has none and uses the pool's volume-weighted mean rate.
+  Every later pass uses **pass 1's** replacement rate at the player's position. The baseline is
+  not re-estimated: a line averages only about seven players, so its ERA jumps when one of them
+  crosses the boundary, and feeding that back into the ranking made most `"primary"` pools in
+  testing never settle. The baseline can therefore differ from the final replacement rate.
+
+  A player with zero or missing volume contributes 0. A player with no value in any scored
+  category has no score. On a side without scored categories every player scores 0.
+
+- `"sgp_pool"` _(not implemented yet)_: Todd Zola's SGP fixed-baseline-pool approach (Smart Fantasy Baseball). The
   other N−1 rostered pitchers form the baseline pool; a pitcher's ERA contribution is the
   marginal change in the pool's combined ERA/WHIP from adding that pitcher. Requires
   `sgp_denominators`. Partial circularity is managed by the existing iteration loop.
@@ -222,7 +243,7 @@ Method controlled by `boundary_rate_method`:
   `sgp_denominators()` or switching to `boundary_rate_method = "raw_ip"`.
 
 `expected_team_IP` and `expected_team_AB` are **not** used in ranking under either method;
-they belong in `sgp()`. `league_history$team_stats` is a validation signal only (see
+they belong in `sgp()`. `league_history$team_season` is a validation signal only (see
 divergence warning in League History section).
 
 **Rate stat denominators** are determined automatically from a built-in lookup:
@@ -233,22 +254,34 @@ RATE_STAT_DENOMINATORS <- c(
   ERA = "IP",  WHIP = "IP",  "K/9" = "IP", "BB/9" = "IP", "HR/9" = "IP",
   SVHD = "G",  QS = "GS",
   "K%" = "PA", "BB%" = "PA",
-  wOBA = "PA", xFIP = "IP",  SIERA = "IP",  FIP = "IP"
+  wOBA = "PA", xFIP = "IP",  SIERA = "IP",  FIP = "IP",  xERA = "IP",
+  "SO/9" = "IP",  "SO/BB" = "BB",  BABIP = "AB",
+  "K%_BATTER" = "PA",  "BB%_BATTER" = "PA",  "SO%_BATTER" = "PA",
+  "K%_PITCHER" = "TBF", "BB%_PITCHER" = "TBF", "SO%_PITCHER" = "TBF"
 )
 ```
 
-Note: `SVHD` and `QS` are assumed to be counting totals in standard scoring; the `G`/`GS`
-denominators apply only when scored per-opportunity. For any rate stat not in this lookup,
-`replacement_level()` aborts with a message directing the user to supply the denominator
-explicitly via `rate_denominators = c(wOBA = "PA")`. Export `rate_stat_denominators()` (no
-arguments) so users can inspect the current lookup.
+`SVHD` and `QS` are counting totals in standard scoring and are not weighted unless
+`rate_denominators` names them. The bare names `K%` and `BB%` use `TBF` for pitchers. A category
+that is not in the lookup is treated as a counting stat; supply its volume column with
+`rate_denominators = c(MyStat = "PA")`. `rate_stat_denominators()` (no arguments) returns the
+lookup.
+
+`rate_denominators` is stored, with uppercase names and values, as
+`attr(result, "rate_denominators")`; the attribute is absent when the argument is `NULL`.
+`zaa()`, `zar()` and `pvm()` apply it over the built-in lookup, `par()` passes it to `sgp()`, and
+so does `sort_by = "sgp"`. An object without the attribute uses the built-in lookup alone.
 
 **Output stat line:** Raw projected totals are returned by default (`normalize_to_season = FALSE`).
-Set `normalize_to_season = TRUE` to normalize counting stats to a full-season baseline:
-hitters to 600 PA (550 AB when PA unavailable), SP to 200 IP, RP to 70 IP. Use when
+Set `normalize_to_season = TRUE` to normalize counting stats and playing time to a full-season
+baseline: hitters to 600 PA (550 AB when `projections` has no `PA`), SP to 200 IP, RP to 70 IP.
+Every counting stat and volume column on a line is scaled by the same factor, from the band's
+mean playing time; rates do not change. A line without any playing time becomes `NA`. Hitters
+need an `AB` or `PA` column, else the call aborts with `rotostats_error_missing_column`. Use when
 projections are partial-season (call-up timing, injury returns). The return value carries
 `attr(result, "stat_units")` set to `"raw_projected"` or `"full_season_normalized"`.
-Downstream `sgp()` checks this attribute at runtime and aborts with `cli_abort("rotostats_error_stat_units_mismatch")` if the value is `"full_season_normalized"`. This is a known runtime-only guard.
+`par()`, `zaa()`, `zar()` and `pvm()` abort with `rotostats_error_stat_units_mismatch` on
+normalized objects, because the projections they are compared with are not normalized.
 
 IP is always included in pitcher `replacement_stats` even if not a scored category (needed
 for rate stat weighting downstream).
@@ -271,9 +304,8 @@ explicitly rejected: computing z-scores within a single position produces compre
 deviations that overvalue rare skills at thin positions (e.g., SB from a catcher). Positional
 scarcity enters through replacement-level subtraction per position, not through pool splitting.
 
-Swingmen are included in the pitcher pool at initial z-score computation time, classified by
-`sp_ip_threshold`. If reclassified in a later iteration, their z-score is recomputed in the
-new pool. Swingman status is flagged in `cliff_metric$swingman` (informational only).
+Swingmen are in the pitcher pool like any other pitcher. SP and RP roles are set once, before the
+first pass. Swingman status is flagged in `cliff_metric$swingman` (informational only).
 
 ---
 
@@ -296,8 +328,8 @@ outliers at the roster fringe. The cliff detection protects against bands that s
 talent gap — including a player clearly below a cliff in the "replacement" aggregate would
 understate true replacement level.
 
-The optional `replacement_from_prices()` function (trimmed mean of $1 auction prices, top 20%
-trimmed to remove $1 keepers bought below market) provides an empirical cross-check on the
+The optional `replacement_from_prices()` function (average $1 player, after removing keepers or
+those who far outperformed the rest) provides an empirical cross-check on the
 boundary-derived replacement level. It is a validation layer, not the primary method.
 
 ---
@@ -311,14 +343,14 @@ boundary-derived replacement level. It is a validation layer, not the primary me
 | Boundary band smoothing improves stability vs. single boundary player | Yes | Compare year-over-year variance of band-derived replacement stats vs. single-player-derived; lower variance = better |
 | Dynamic K cap (`K_eff = min(K, floor(n_rostered_pos/4))`) prevents band spanning >25% of the pool | Yes | Verify K_eff < K at thin positions (C, SS in AL-only); check that replacement stats remain stable |
 | Warm-started coordinate descent converges to a self-consistent fixed point within `max_iter` passes | Partially | Confirmed industry practice (FanGraphs auction calculator, Mastersball PVM); validate convergence rate on Moonlight Graham data |
-| 60/40 SP/RP slot split is a reasonable default when role flags are absent | Partially | Compare to empirical SP/RP roster compositions in historical Moonlight Graham seasons |
+| 60/40 SP/RP slot split is a reasonable default when `pitcher_slots` is a single number | Partially | Compare to empirical SP/RP roster compositions in historical Moonlight Graham seasons |
 | Projected IP ≥ 100 correctly classifies SP vs. RP when explicit role flags are absent | Partially | The IP distribution for pitchers is bimodal (starters ~150–180 IP, relievers ~55–70 IP); 100 IP sits reliably in the trough. Validate by comparing inference-based classifications to known role flags. Swingmen (80–120 IP) are flagged regardless. |
 | Raw projected totals (not full-season normalized) are the correct output by default | Theoretical | Downstream `sgp()` uses raw projected stats; normalization would double-apply playing time weighting |
-| IP-weighted ERA/WHIP quality differences (raw_ip method) correctly rank pitchers independent of league depth | Yes | Verify a fixed-quality pitcher's composite rank is stable across simulated 10-team and 15-team leagues |
+| IP-weighted ERA/WHIP quality differences (raw_ip method) rank pitchers nearly independently of league depth | Yes | Verify a fixed-quality pitcher's composite rank is stable across simulated 10-team and 15-team leagues (Study E) |
 | Rate stat denominators are correctly inferred from category names | Theoretical | Lookup is fixed; correctness is definitional for standard stats. Custom stats require explicit override. |
 | AB-weighted AVG (`sum(H) / sum(AB)`) correctly aggregates batting average across band | Yes | Trivially correct by construction; verify no floating-point edge cases with very small AB |
 | Statistical trim (`iqr`, `mad`, `kde`) correctly identifies $1 players who outperformed replacement level | Partially | When `is_keeper` is available, compare statistically-trimmed pool to the keeper-flag-excluded pool; large divergence indicates mis-calibration |
-| Historical team IP/AB mean from `league_history$team_stats` is more accurate than projection-derived sum | Partially | Compare projection-derived sum to historical mean; divergence >15% triggers warning |
+| Historical team IP/AB mean from `league_history$team_season` is more accurate than projection-derived sum | Partially | Compare projection-derived sum to historical mean; divergence >15% triggers warning |
 
 ---
 
@@ -331,45 +363,52 @@ replacement_level(
   projections,               # data frame of projected player stats
   config,                    # league_config object (see plans/league-config-impl.md)
   sort_by = "zscore",        # "zscore" or "sgp"
-  sgp_denominators = NULL,   # named numeric vector from sgp()$denominators; required if sort_by = "sgp"
-  boundary_method = "head_count",           # "head_count" | "playing_time"
-  seed_method = "hierarchy",               # "hierarchy" | "historical_priors"
+  sgp_denominators = NULL,   # sgp_denominators object; required if sort_by = "sgp"
+  boundary_method = "head_count",           # "head_count" ("playing_time" is planned)
+  seed_method = "hierarchy",               # "hierarchy" ("historical_priors" is planned)
   positional_adjustment_method = "fvarz",  # "fvarz" | "sgp" | "dollar" | "posblend"
   pos_weight = NULL,                       # numeric 0–1; required when positional_adjustment_method = "posblend"
-  boundary_rate_method = "raw_ip",         # "raw_ip" | "sgp_pool"
+  boundary_rate_method = "raw_ip",         # "raw_ip" ("sgp_pool" is planned)
   cliff_method = "mad",                    # "mad" | "fisher_jenks" | "gap_ratio"
   cliff_gap_ratio_threshold = 0.375,       # numeric; used when cliff_method = "gap_ratio"
-  catcher_adjustment_method = "split_pool", # "split_pool" | "positional_default" | "partial_offset" | "none"
+  catcher_adjustment_method = "split_pool", # "split_pool" | "positional_default" | "none"
+                             #   ("partial_offset" is planned)
   sp_ip_threshold = 100,     # projected IP cutoff for SP/RP inference when role column is absent
   normalize_to_season = FALSE, # logical: normalize counting stats to full-season baseline
   band_width = NULL,         # integer K (symmetric band half-width); NULL = use replacement_params default
-  cliff_threshold = 1.5,     # numeric: threshold for cliff detection (scale depends on cliff_method)
-  rate_denominators = NULL,  # named chr vector, e.g. c(wOBA = "PA"); extends built-in lookup
-  league_history = NULL,     # optional named list; see League History section
-  trim_method = "iqr",       # "iqr" | "mad" | "kde"; used when league_history$prices
-                             #   is supplied and is_keeper column is absent
-  multi_pos = "highest_par", # "highest_par" | "primary" | "all" | "custom"
-  position_assignments = NULL, # named chr vector (player_id → position) from prior
-                               #   dollar_values() pass; NULL on first pass
+  cliff_threshold = 1.5,     # numeric: smallest gap for cliff_method = "mad", in MADs
+  rate_denominators = NULL,  # named chr vector, e.g. c(MyStat = "PA"); extends built-in lookup
+  league_history = NULL,     # required if sort_by = "sgp"; see League History section
+  trim_method = NULL,        # planned; anything but NULL aborts
+  multi_pos = "highest_par", # "highest_par" | "primary" | "custom" ("all" is planned)
+  position_assignments = NULL, # named chr vector (player_id → position): starting positions
   replacement_params = list(), # named list overriding entries in default_replacement_params
   max_iter = 25L,            # integer: max iteration passes for convergence
-  tol = 0.01,                # numeric: convergence tolerance in SGP units (~$0.10–$0.25)
+  tol = 0.01,                # numeric: convergence tolerance, in units of each stat
   verbose = FALSE            # logical: if TRUE, emit all diagnostic messages and warnings
 )
 ```
+
+**Not implemented yet.** `boundary_method = "playing_time"`, `seed_method = "historical_priors"`,
+`boundary_rate_method = "sgp_pool"`, `multi_pos = "all"`,
+`catcher_adjustment_method = "partial_offset"`, and the $1 calibration check (`trim_method`,
+`calibration_min_n`) abort with `rotostats_error_not_implemented`, before any check of the inputs
+they need. `trim_method` defaults to `NULL`. Text about these options below is a design, not a
+description of the code.
 
 **`projections` required columns:**
 
 | Column | Type | Required | Notes |
 |---|---|---|---|
-| `player_id` | character | yes | MLBAM ID preferred; used for deduplication |
+| `player_id` | character | yes | MLBAM ID preferred; the two rows of a two-way player share it |
 | `player_name` | character | yes | For display and fallback matching |
-| `pos_eligibility` | character | yes | Pipe-delimited: `"C"`, `"1B|3B"`, `"SP|RP"`. First position is primary. |
-| `team` | character | yes | MLB team abbreviation |
-| `league` | character | yes | `"AL"` or `"NL"` |
-| `[stat]` | numeric | yes | One column per scored category; exact names must match `categories` arg |
-| `IP` | numeric | pitchers | Required even if not a scored category |
-| `AB` | numeric | hitters | Required when AVG, OBP, or SLG in `categories` |
+| `pos_eligibility` | character | yes | Pipe-delimited: `"C"`, `"1B|3B"`, `"SP|RP"`; commas and slashes are converted. First position is primary. |
+| `league` | character | yes | `"AL"` or `"NL"`. Rows with none (`NA` or blank) are dropped with `rotostats_warning_missing_league`, for every `league_type`; if no row has one, abort with `rotostats_error_empty_league_pool` |
+| `[stat]` | numeric | yes | One column per scored category, matched in any letter case |
+| `IP` | numeric | pitchers | Required when pitcher categories are scored |
+| `AB` | numeric | hitters | Required when a hitter rate stat is scored |
+| volume columns | numeric | rate stats | The column behind each scored rate stat, e.g. `PA` for OBP; see Rate stat denominators |
+| `player_type` | character | no | `"batter"` or `"pitcher"`; see Batter or pitcher |
 | `role` | character | no | `"SP"` or `"RP"` if source provides it; inferred from IP otherwise |
 
 Validation at function entry using `checkmate`:
@@ -387,23 +426,25 @@ checkmate::assert_subset(projections$league, c("AL", "NL"))
 
 An optional `league_history` object constructed via `league_history()` — see
 `plans/implementation/league-history-impl.md` for schema. Supply when you have historical
-data; both components (`$team_season`, `$prices`) are optional. `replacement_level()` uses
-`$prices` for the $1 calibration check and `$team_season$IP` / `$AB` for the
-projection-derived playing-time validation.
+data. `replacement_level()` passes it to `sgp()` when `sort_by = "sgp"`, compares
+`$team_season$IP` / `$AB` with the projections, and compares the names in `$prices` with the
+projected players. Both comparisons only warn, and only with `verbose = TRUE`.
 
-**`$prices` — $1 calibration check:** Players who sold for $1 but outperformed replacement
+**`$prices` — $1 calibration check** _(not implemented yet)_**:** Players who sold for $1 but outperformed replacement
 level (breakouts, injury recoveries, below-market keepers) are excluded before computing
 the trimmed mean. All rows are used with equal weight — no window parameter is provided.
 The caller is responsible for filtering to the desired years before passing (e.g., exclude
 2020, restrict to last 3 seasons).
 
+The exclusion rules below are the ones `replacement_from_prices()` uses.
+
 **Exclusion mechanism:** When `is_keeper` is present in `$prices`, flagged players are removed exactly —
 no statistical trim is applied. When `is_keeper` is absent, `trim_method` controls outlier
 removal from the $1 pool:
 
-- `"iqr"` (default): remove players above Q3 + 1.5 × IQR of end-of-season values among $1
-  players (Tukey fence). Works for all league types.
-- `"mad"`: remove players above median + 3 × MAD of end-of-season values. More robust for
+- `"iqr"` (default): remove players whose score is above Q3 + 1.5 × IQR (Tukey fence). Works
+  for all league types. The score is defined under `replacement_from_prices()`.
+- `"mad"`: remove players above median + 3 × MAD of the scores. More robust for
   heavily right-skewed distributions.
 - `"kde"`: detect the trough between the genuine-$1 cluster and the overperformer cluster
   via kernel density estimation; remove all players above the trough. Errors with an
@@ -419,10 +460,10 @@ removal from the $1 pool:
 | `is_keeper` absent, ≥ 3 seasons, high keeper density | `"mad"` — robust to right-skewed $1 pools |
 | `is_keeper` absent, ≥ 3 seasons, bimodal structure expected | `"kde"` — detects cluster boundary directly; errors rather than producing a silent bad estimate |
 
-After exclusion, if fewer than `calibration_min_n` players remain, the calibration is
-suppressed and `rotostats_warning_calibration_suppressed` is emitted.
+After exclusion, if fewer than `calibration_min_n` players remain,
+`rotostats_warning_calibration_suppressed` is emitted.
 
-When `player_id` is absent from `$prices`, matching falls back to normalized name matching:
+Names are compared after normalizing them:
 1. Decompose Unicode to NFD (`stringi::stri_trans_nfd()`)
 2. Strip combining diacritical marks (`stringi::stri_replace_all_regex("\\p{Mn}", "")`)
 3. Convert to lowercase (`tolower()`)
@@ -432,7 +473,7 @@ When `player_id` is absent from `$prices`, matching falls back to normalized nam
 Mismatched player names are reported when `verbose = TRUE`; silent otherwise.
 
 **`$team_season$IP` / `$AB` — playing-time validation:** When `IP` and `AB` columns are
-present in `$team_season`, `replacement_level()` warns if the projection-derived sum
+present in `$team_season`, `replacement_level(verbose = TRUE)` warns if the projection-derived sum
 diverges from the historical mean by more than `ip_ab_divergence_tol` (default 15%) — a
 signal that either the projection vintage is unusual or the historical data is stale.
 Historical team totals are **not** used in ranking under either `boundary_rate_method`.
@@ -450,15 +491,19 @@ default_replacement_params <- list(
   sp_ip_threshold       = 100,        # sweep: c(80, 90, 100, 110, 120)
   sp_rp_split_default   = c(SP = 0.60, RP = 0.40),
   ip_ab_divergence_tol  = 0.15,       # sweep: c(0.10, 0.15, 0.20)
-  calibration_min_n     = 15L,        # sweep: c(10, 15, 20, 25, 30)
   convergence_eps       = 0.01,       # sweep: c(0.001, 0.01, 0.05)
-  convergence_max_iter  = 25L
+  convergence_max_iter  = 25L,
+  cycle_history_window  = 5L
 )
 ```
 
-Override specific entries: `replacement_params = list(band_width_K = 2L)`. The `band_width`
-and `cliff_threshold` top-level parameters are convenience aliases for the corresponding
-`replacement_params` entries; if both are supplied, the top-level parameter wins.
+Override specific entries: `replacement_params = list(band_width_K = 2L)`. The arguments
+`band_width`, `cliff_threshold`, `sp_ip_threshold`, `max_iter` and `tol` correspond to the entries
+`band_width_K`, `cliff_threshold`, `sp_ip_threshold`, `convergence_max_iter` and
+`convergence_eps`. The argument wins when the caller gives it; an argument left at its default
+does not override the entry. Unknown, unnamed or repeated names abort with
+`rotostats_error_invalid_parameter`, and so does an `sp_rp_split_default` that lacks SP or RP or
+does not add up to 1. `calibration_min_n` is not an entry until the calibration check exists.
 
 ### Outputs
 
@@ -469,10 +514,12 @@ list(
   cliff_metric           = <data frame: position, cliff_detected, cliff_location,
                             cliff_magnitude, swingman, n_band_players>,
   two_way_players        = <character vector: player_ids with PAR > $0 in both roles>,
-  pool_diagnostics       = <list: position_sd_ratio per category>,
+  pool_diagnostics       = <list: position_sd_ratio per position and category>,
   method                 = "boundary_band",
   params                 = list(converged, iterations, delta, n_teams, roster_slots,
-                                band_width, cliff_threshold, sort_by, stat_units, ...)
+                                band_width, cliff_threshold, sort_by, multi_pos,
+                                sp_rp_split_default, stat_units,
+                                catcher_adjustment_method, method)
 )
 ```
 
@@ -480,45 +527,42 @@ list(
 
 | Column | Type | Notes |
 |---|---|---|
-| `position` | character | Exact keys from `roster_slots` names |
-| `[stat]` | numeric | One column per category; same names as `projections` input |
-| `IP` | numeric | Always present for pitcher positions |
-| `AB` | numeric | Always present for hitter positions when AVG/OBP in `categories` |
+| `position` | character | The non-combo keys of `roster_slots` with a slot, plus SP and RP |
+| `[stat]` | numeric | One column per category, uppercase; `NA` for categories of the other side |
+| `IP`, `AB`, `PA`, ... | numeric | Mean volume of the band: the columns behind the scored rate stats, and `IP` for pitcher positions |
+| `OBP`, `SLG` | numeric | Only when OPS is scored; `par()` needs them |
 | `n_band_players` | integer | Number of players averaged into this replacement line |
 | `cliff_detected` | logical | Whether cliff detection truncated the band |
 
-Stat column names exactly match input `projections` column names. `position` values are a
-subset of `names(roster_slots)`. `replacement_stats` is always position-indexed — two-way
-players do not appear as rows.
-
-The return value carries `attr(result, "stat_units")` set to `"raw_projected"` or
-`"full_season_normalized"`.
-
-Downstream `sgp()` checks this attribute at runtime and aborts with `cli_abort("rotostats_error_stat_units_mismatch")` if the value is `"full_season_normalized"`. This is a known runtime-only guard.
+`replacement_stats` is always position-indexed — two-way players do not appear as rows.
 
 **Output attributes:**
 
 ```
 attr(result, "stat_units")           = "raw_projected" | "full_season_normalized"
 attr(result, "config")               = the league_config object passed at call time
-attr(result, "projections")          = the projections data frame passed at call time
-attr(result, "position_assignments") = named character vector (player_id → position)
+attr(result, "projections")          = the projections, uppercase names, limited to config$league_type
+attr(result, "position_assignments") = named character vector (player_id → position), one per row
+attr(result, "rostered")             = logical, one per row: inside the league's roster spots,
+                                       combo slots included
+attr(result, "rate_denominators")    = the rate_denominators argument, uppercase; absent if NULL
+attr(result, "converged"), "cycle_detected", "iterations", "delta"
 ```
 
-`config` and `projections` allow downstream functions (`zar()`, `zaa()`) to
-extract both without requiring users to supply them again. Functions that
-iterate with the replacement object should strip `attr(replacement, "projections")`
-before the loop and re-attach after convergence to avoid per-iteration copying.
+`rostered` marks the best `n_teams × slots` players at each position, then fills MI, CI and any
+other combo slot from the best remaining hitters. `zaa()`, `zar()` and `pvm()` build their pools
+from it, and `dollar_values()` prices the rows it marks.
 
-The return value carries `attr(result, "converged")`, `attr(result, "iterations")`, and
-`attr(result, "delta")` following `lme4`/`optim()` conventions.
+`config` and `projections` allow downstream functions (`zar()`, `zaa()`) to
+extract both without requiring users to supply them again. `replacement_stats`,
+`position_assignments` and `rostered` always come from the same pass.
 
 `positional_adjustments` is `NULL` on pass 1 when `positional_adjustment_method = "sgp"`, so
 only with `max_iter = 1`. Otherwise it is a named numeric vector of `scarcity_premium` values
 indexed by position name.
 
 `pool_diagnostics$position_sd_ratio`: ratio of each position's within-pool SD to the global
-SD for each scored category. A ratio significantly below 1.0 on counting stats indicates
+SD for each scored category. SP and RP each use the pitchers in that role. A ratio significantly below 1.0 on counting stats indicates
 pool compression (a construction issue); a ratio near 1.0 with inflated prices indicates a
 genuine scarcity premium. Used to distinguish the two for catcher calibration.
 
@@ -531,24 +575,40 @@ genuine scarcity premium. Used to distinguish the two for catcher calibration.
 - `"highest_par"` (default): A multi-eligible player is assigned to the position where their
   PAR is highest (equivalently, where positional scarcity is greatest). This is the correct
   default for auction valuation.
-- `"primary"`: Assign to the position listed first in `pos_eligibility`. `position_assignments`
-  is ignored.
-- `"all"`: Compute separate replacement-level comparisons for every eligible position.
-  `replacement_stats` output shape changes to player × position × stat.
-- `"custom"`: Caller supplies an explicit position assignment vector via `position_assignments`.
+- `"primary"`: Assign to the first position in `pos_eligibility` that has a slot in the league.
+  `position_assignments` is ignored.
+- `"all"` _(not implemented yet)_: Compute separate replacement-level comparisons for every
+  eligible position. See `spec-replacement-multi-pos-all.md`.
+- `"custom"`: Caller supplies an explicit position assignment vector via `position_assignments`,
+  which is kept unchanged. Without one it gives the same positions as `"primary"`.
 
-**Pass-1 bootstrap (seed):** On pass 1 (`position_assignments = NULL`), the seed is determined
-by `seed_method`:
+**How `"highest_par"` moves players** (from pass 2 on):
 
-- `"hierarchy"` (default): Players are ranked within their primary position group only (first
-  position in `pos_eligibility`), using the greedy scarcity ordering C > SS > 2B > 3B > 1B >
-  OF. Industry-standard seed (fvarbaseball, Harper Wallbanger).
-- `"historical_priors"`: Per-position replacement-level z-scores calibrated from
-  `league_history` data seed the first pass. Requires `league_history`; aborts with
-  `rotostats_error_missing_league_history` otherwise.
+- **Common scale.** Each category's difference from the replacement line is divided by the
+  ranking pool's standard deviation; rate stats count as `(rate − replacement rate) × volume`.
+  These z-score units are used for both `sort_by` values, so `sort_by = "sgp"` ranks players by
+  SGP but compares positions by z-score. `two_way_players` uses the same sum.
+- **One move at a time.** Both replacement lines are updated after each move. Moving everyone at
+  once sent all of them to the weakest position and back again on the next pass.
+- **Judged after the move.** A player moves only if PAR is still higher with the player counted
+  at the new position. Judged against the line before the move, a player near the boundary can
+  prefer whichever position they are not at.
+- **Roster minimum.** A position already at its number of roster spots cannot lose a player.
+- **One active position.** A player with only one eligible position that has a slot is assigned
+  to it from pass 1.
 
-On subsequent passes (pass 2+), `dollar_values()` supplies current assignments via
-`position_assignments`.
+**Pass-1 bootstrap (seed):** `position_assignments`, when given, are the starting positions.
+Otherwise the seed is determined by `seed_method`:
+
+- `"hierarchy"` (default): Each player starts at the first listed position that has a slot. A DH
+  with none starts at the position with the most slots. It does not use the scarcity order
+  C > SS > 2B > 3B > 1B > OF.
+- `"historical_priors"` _(not implemented yet)_: Per-position replacement-level z-scores
+  calibrated from `league_history` data seed the first pass. See
+  `spec-replacement-historical-priors.md`.
+
+If the starting positions cannot fill a position (say, most shortstops are listed as `"2B|SS"`),
+the call aborts on pass 1 with `rotostats_error_pool_too_small`.
 
 **Replacement level computation uses the same position assignments as player valuation.**
 When `multi_pos = "highest_par"`, the replacement-level player at position P is the Nth-best
@@ -560,20 +620,29 @@ player assigned to SS counts toward SS pool depth, correctly reducing apparent S
 
 1. **Primary:** Zero players change their assigned position between passes N and N+1
    (`all(new_assignment == old_assignment)`)
-2. **Secondary:** `max(abs(new_repl_stats - old_repl_stats)) < tol` (default `tol = 0.01`
-   in SGP units ≈ $0.10–$0.25)
+2. **Secondary:** `max(abs(new_repl_stats - old_repl_stats)) < tol` (default `tol = 0.01`):
+   the largest change in any replacement stat, in units of the stat, not in SGP.
 
 Both conditions must hold simultaneously. Hard cap: `max_iter` passes (default 25). If the
-cap is reached, emit `rotostats_warning_convergence_not_reached` and return best-so-far with
+cap is reached, emit `rotostats_warning_convergence_not_reached` and return the last pass with
 `converged = FALSE`. Non-convergence is a warning, not an error, following `lme4` convention.
 
+**Cycles:** When the assignments change back to ones used on one of the last
+`cycle_history_window` passes, they would repeat forever. The last pass run is returned, not a
+"best" one, with `converged = FALSE`, `attr(result, "cycle_detected") = TRUE` and
+`rotostats_warning_assignment_cycle` (which also carries the class
+`rotostats_warning_convergence_not_reached`). A cycle is never reported as convergence.
+
 Position assignment circularity (when `multi_pos = "highest_par"`) and SGP circularity
-converge in the same iteration loop — no separate loop is needed.
+converge in the same iteration loop — no separate loop is needed. With `sort_by = "zscore"` the
+rate baseline is fixed after pass 1, so position assignments are the only thing that changes
+between passes.
 
 **Note on pass count and seed quality:** The number of passes to convergence is dominated by
 multi-position reassignment churn, not by z-score seed quality at thin positions. A catcher or
 shortstop with no multi-position eligibility is assigned on pass 1 and never moves; their
-replacement level stabilizes immediately. The 2–3 pass typical count reflects how long it
+replacement level stabilizes within the first passes. At least 2 passes are always run, and usually 3
+when a rate stat is scored. The rest reflects how long it
 takes 2B/SS and CI/MI multi-eligible players to settle into their highest-PAR positions. Poor
 seed quality at thin positions (C, SS) delays convergence of the replacement *stat line* but
 does not delay convergence of *assignments* — the two criteria are distinct. In practice, thin
@@ -582,23 +651,12 @@ those slots.
 
 **Two-way players:**
 
-Hitting and pitching roles are always computed separately. Two-way PAR is:
+Hitting and pitching roles are always computed separately. A two-way player has one hitter row and
+one pitcher row, valued, rostered and priced as two players (see `spec-dollar-values.md`).
 
-```
-two_way_PAR = hitter_PAR + pitcher_PAR - 1
-```
-
-The deduction of 1 (≈ $1 minimum salary) accounts for the single roster slot occupied
-(Pitcher List formulation). The two-way player is charged against the pool where they produce
-higher PAR as the "primary" role; the secondary role's value is treated as incremental. Slot
-deduplication is the responsibility of `dollar_values()` — this contract must be explicit in
-the `dollar_values()` spec. Additionally, when `catcher_adjustment_method = "split_pool"`,
-`dollar_values()` must treat the catcher budget as a separate allocation
-(`n_C_slots / n_total_primary_hitter_slots × hitter_budget`) rather than drawing from the
-shared hitter pool. `dollar_values()` detects this via `params$catcher_adjustment_method`.
-
-`two_way_players` in the return list: character vector of `player_id` values with PAR > $0 in
-both roles. Informational; consumed by `dollar_values()`.
+`two_way_players` in the return list: character vector of `player_id` values with PAR > 0 in
+both roles, computed before any season normalization. A player whose only row is typed `"batter"`
+or `"pitcher"` is not listed. Informational.
 
 ---
 
@@ -613,8 +671,8 @@ stats. Self-contained — no upstream dependency on `sgp()`. This is the default
 **`sort_by = "sgp"` (optional):** Players ranked by total SGP. Requires `sgp_denominators`
 (named numeric vector from `sgp_denominators()`). The ranking depends on per-player SGP,
 which depends in turn on the current replacement stat line — directly via `multi_pos`
-reassignment churn under `multi_pos = "highest_par"`, and via the marginal pool baseline
-when `boundary_rate_method = "sgp_pool"`. This is the circular dependency the loop resolves.
+reassignment churn under `multi_pos = "highest_par"`. This is the circular dependency the loop
+resolves. `league_history` is required too, and `rate_denominators` are passed on to `sgp()`.
 
 **Circularity resolution:** Iteration is managed internally by `replacement_level()`. The
 caller computes `sgp_denominators` once from `league_history` and passes them in; the loop
@@ -622,7 +680,7 @@ itself runs inside the function:
 
 1. **Pass 1:** Rank players by composite z-score, identify boundary, compute initial
    replacement stats and position assignments.
-2. **Pass N (N ≥ 2):** Call `sgp(projections, denominators)` internally to derive per-player
+2. **Pass N (N ≥ 2):** With `sort_by = "sgp"`, call `sgp()` internally to derive per-player
    `total_sgp`; re-rank by `total_sgp`; identify the new boundary; recompute replacement
    stats; re-evaluate multi-position assignments (when `multi_pos = "highest_par"`).
 3. Repeat pass N until the convergence criteria above are met or `max_iter` is reached
@@ -633,9 +691,8 @@ itself runs inside the function:
 Position assignment circularity and SGP-ranking circularity converge in the same loop; no
 separate loop is needed.
 
-`replacement_level()` is deterministic for fixed inputs and returns a converged result.
-Downstream callers (`par()`, `zar()`, `dollar_values()`) consume the converged output and do
-not orchestrate the loop.
+`replacement_level()` is deterministic for fixed inputs. Downstream callers (`par()`, `zar()`,
+`pvm()`) consume its output and do not orchestrate the loop.
 
 ---
 
@@ -645,15 +702,17 @@ not orchestrate the loop.
 |---|---|---|
 | Missing required column in `projections` | `cli_abort()` | `rotostats_error_missing_column` |
 | Wrong column type (e.g., `avg` is character) | `cli_abort()` | `rotostats_error_wrong_column_type` |
-| Unknown rate stat not in lookup | `cli_abort()` | `rotostats_error_unknown_rate_stat` |
+| An option that is not built was requested | `cli_abort()` | `rotostats_error_not_implemented` |
+| `replacement_params` has an unknown, unnamed or repeated entry, or an invalid `sp_rp_split_default` | `cli_abort()` | `rotostats_error_invalid_parameter` |
+| No player in the league pool | `cli_abort()` | `rotostats_error_empty_league_pool` |
 | `sort_by = "sgp"` but `sgp_denominators` is NULL | `cli_abort()` | `rotostats_error_missing_sgp_denominators` |
 | `positional_adjustment_method = "sgp"` but `sgp_denominators` is NULL or lacks a scored category | `cli_abort()` | `rotostats_error_missing_sgp_denominators` |
-| `n_teams × roster_slots[pos]` exceeds projection pool | `cli_abort()` | `rotostats_error_pool_too_small` |
-| `trim_method = "kde"` and no trough detectable | `cli_abort()` | `rotostats_error_kde_no_trough` |
-| `seed_method = "historical_priors"` but `league_history` is NULL | `cli_abort()` | `rotostats_error_missing_league_history` |
+| `n_teams × roster_slots[pos]` exceeds the eligible or the assigned players at a position | `cli_abort()` | `rotostats_error_pool_too_small` |
 | `positional_adjustment_method = "posblend"` but `pos_weight` is NULL | `cli_abort()` | `rotostats_error_missing_pos_weight` |
 | Convergence not reached within `max_iter` | `cli_warn()` (always) | `rotostats_warning_convergence_not_reached` |
-| Calibration pool < `calibration_min_n` after trimming | `cli_warn()` (always) | `rotostats_warning_calibration_suppressed` |
+| Position assignments repeat in a cycle | `cli_warn()` (always) | `rotostats_warning_assignment_cycle` |
+| A player averaged into a line is missing a scored stat or playing time | `cli_warn()` (once per call) | `rotostats_warning_missing_stat` |
+| Players without a league were dropped | `cli_warn()` (always) | `rotostats_warning_missing_league` |
 | Team IP/AB diverges > `ip_ab_divergence_tol` from historical | `cli_warn()` (if `verbose`) | `rotostats_warning_team_total_divergence` |
 | Name match failure in `league_history$prices` | `cli_warn()` (if `verbose`) | `rotostats_warning_name_match_failure` |
 | Swingman in boundary band | No signal; `swingman = TRUE` in `cliff_metric` | — |
@@ -668,8 +727,8 @@ All classes must be added to `plans/error-messages.md` as the canonical registry
 ## `replacement_from_prices()`
 
 Implemented as a standalone function with a fundamentally different primary input. Returns the
-same output schema as `replacement_level()` and is interchangeable as the `replacement_fn`
-argument to `dollar_values()`.
+same output schema as `replacement_level()`, but its `projections` attribute is `NULL`, so `par()`,
+`zaa()`, `zar()` and `pvm()` reject it with `rotostats_error_missing_replacement_attrs`.
 
 **Rationale for separate function:** `replacement_level()` requires `projections` as its
 primary input; `replacement_from_prices()` requires historical auction `prices`. Making
@@ -680,10 +739,12 @@ function body would be harder to read and test than two focused functions.
 
 ```r
 replacement_from_prices(
-  prices,                    # data frame: league_history$prices schema
+  prices,                    # data frame: league_history$prices schema, plus pos_eligibility,
+                             #   the scored stats and their volume columns
   n_teams,
-  roster_slots,
-  categories,
+  roster_slots,              # named whole numbers, SP / RP / P included
+  batting_categories,
+  pitcher_categories,
   trim_method   = "iqr",     # "iqr" | "mad" | "kde"
   calibration_min_n = 15L,
   verbose       = FALSE
@@ -692,39 +753,40 @@ replacement_from_prices(
 
 `projections` is not an input. `sort_by`, `band_width`, `cliff_threshold`, `cliff_method`,
 `sp_ip_threshold`, `boundary_method`, `seed_method`, `normalize_to_season`, and all iteration
-parameters do not apply and must not appear in the signature.
+parameters do not apply and must not appear in the signature. The function takes no
+`league_config` either, so the default lower-is-better list (`inverse_categories()`) applies. A
+league that scores L, BS, or pitcher BB or HR under plain names gets the wrong direction for them in
+trimming and positional adjustments.
 
 **Algorithm:**
-1. Filter `prices` to `price == 1` (or `price <= 1` for leagues with $1 minimum bids)
-2. Exclude `is_keeper == TRUE` rows exactly when present; apply `trim_method` when absent
-3. If fewer than `calibration_min_n` remain: emit `rotostats_warning_calibration_suppressed`
-   and return `NULL`
-4. Per position (inferred from player eligibility flags in the `prices` data): compute the
-   mean end-of-season stat line of $1 players at that position
-5. Compute positional adjustments via shared internal helper `compute_positional_adjustments()`
-6. Return same list schema as `replacement_level()` with `method = "prices"` in `params`
+1. Drop rows without a price, with a message, and keep `price <= 1`.
+2. Keep players eligible at a position with a slot, on their own side. `P` slots take any
+   pitcher. A pitcher listed only as `P` feeds no SP or RP line; there is no role inference.
+3. Remove `is_keeper == TRUE` rows when the column is present. Otherwise trim each side
+   separately. A player's score is the mean of their stats in standard deviations of the side's
+   $1 players, with the default lower-is-better categories negated. A rate stat counts as
+   `(rate − pool rate) × volume`, or as the plain rate when no player on that side has a volume.
+   The score is standardized again among the players who have the same stats. Stats without spread
+   are ignored. `"iqr"` and `"mad"` use the standard deviation where their own spread is 0.
+   `"kde"` cuts at the first trough above the median whose density is at most half of the lower
+   neighbouring peak, and aborts with `rotostats_error_kde_no_trough` if either side has none.
+4. If fewer than `calibration_min_n` players remain on both sides together, emit
+   `rotostats_warning_calibration_suppressed` and return `NULL`.
+5. Per position, take the simple mean of each counting stat and the volume-weighted mean of each
+   rate stat (see Rate stat denominators). A player with a rate but no volume is left out of that
+   rate, and a rate in 0 playing time counts as missing. Where no player at a position has both,
+   use the simple mean and give `rotostats_warning_missing_stat`. The other side's categories are
+   `NA`.
+6. Compute `"fvarz"` positional adjustments via the shared internal helper
+   `compute_positional_adjustments()`, in standard deviations of the $1 players. Rate gaps are
+   scaled by volume, as in `replacement_level()`, with the same fallback to the plain rate.
+7. Return same list schema as `replacement_level()` with `method = "prices"` in `params`.
 
 **Shared internal helpers** (in `R/replacement_internal.R`):
 
 - `format_replacement_output()` — constructs return list and attaches `stat_units` attribute
 - `compute_positional_adjustments()` — shared positional adjustment logic
 - `assert_replacement_output_contract()` — validates output schema before return
-
-**Integration with `dollar_values()`:**
-
-```r
-dollar_values(
-  projections,
-  replacement_fn = replacement_level,        # default
-  # or:
-  replacement_fn = replacement_from_prices,
-  ...
-)
-```
-
-When `replacement_fn = replacement_from_prices`, historical prices do not change between
-passes. `dollar_values()` detects `params$method == "prices"` and calls `replacement_fn`
-once, reusing the result across passes.
 
 **Limitations:** Most useful as a validation layer on `replacement_level()` output or as the
 primary method in leagues with 5+ seasons of low-keeper-density auction history. Suppressed
@@ -738,13 +800,14 @@ per `calibration_min_n` when the genuine-$1 pool is too thin.
 - `projections`: a data frame of third-party projected player stats (ATC, THE BAT X, or
   similar) filtered to the appropriate player pool. `replacement_level()` does not fetch or
   filter projections itself.
-- `sgp()$denominators`: required only when `sort_by = "sgp"` or
-  `boundary_rate_method = "sgp_pool"`.
+- `sgp_denominators()`: required only when `sort_by = "sgp"` or
+  `positional_adjustment_method = "sgp"`.
+- `league_history()`: required only when `sort_by = "sgp"`.
 
 **Downstream:**
-- `sgp()`: consumes `replacement_stats` to compute per-player SGP above replacement.
-- `dollar_values()`: consumes `replacement_stats` from the converged result; does not read
-  `positional_adjustments` and does not manage iteration.
+- `par()`, `zar()`, `pvm()`, `zaa()`: consume the whole object.
+- `dollar_values()`: never sees the object; it reads the `rostered` flag that `par()`, `zar()` and
+  `pvm()` copy from it.
 
 ---
 
@@ -756,10 +819,8 @@ per `calibration_min_n` when the genuine-$1 pool is too thin.
 - **Consumer:**
   - `par()` and `zar()`: subtract `replacement_stats` (band-average stat line) per
     position to produce above-replacement values.
-  - `zaa()`: uses the replacement object to restrict the player pool to rostered players
-    before computing within-position z-scores.
-  - `dollar_values()`: consumes `position_assignments` and `replacement_stats` from the
-    converged `replacement_level()` result.
+  - `zaa()`: takes within-position means and SDs from the players the object marks as rostered.
+  - `dollar_values()`: prices the rows marked as rostered, through the valuation it is given.
 - **How consumed:**
   - `replacement_stats`: one row per position, one column per category — subtracted
     directly in `par()` Step 3 and `zar()` Step 3.
@@ -771,7 +832,7 @@ per `calibration_min_n` when the genuine-$1 pool is too thin.
     `zar()` and `zaa()` callers do not need to re-supply them.
 - **Sensitivity:** Most sensitive to roster configuration. A wrong `n_teams` or
   `roster_slots` shifts the entire replacement baseline; the `boundary_threshold` guard
-  in `par()` detects the symptom. Thin positional pools (C, SS in AL-only) are most
+  in `par()` detects some of the symptoms, but not a wrong `n_teams`. Thin positional pools (C, SS in AL-only) are most
   sensitive to `band_width` — the dynamic K cap limits but does not eliminate instability
   in small-sample positions.
 
@@ -803,11 +864,9 @@ implicitly assumes a replacement-level IP, which is itself an output of `replace
 For most projections this is benign (clear SP/RP bimodal separation), but swingmen may be
 affected. Swingmen are flagged in `cliff_metric$swingman` for review regardless.
 
-**4. Two-way player PAR double-counts roster slot consumption.**
-Mitigated by `two_way_PAR = hitter_PAR + pitcher_PAR - 1`, charging the deducted slot against
-the higher-PAR role's pool. The specific deduplication contract must be explicit in the
-`dollar_values()` spec. The Python implementation's C1 finding (two-way double-counting) was
-a failure of this exact case.
+**4. A two-way player takes two roster spots.**
+The hitter row and the pitcher row are ranked, rostered and priced separately, so a league whose
+rules let one roster spot collect both sides is slightly misstated.
 
 **5. `league_history$prices` calibration may be uninformative in high-keeper-density seasons.**
 Even with `is_keeper` flags or statistical trimming, a keeper-heavy league may leave fewer
@@ -824,19 +883,15 @@ premium. `catcher_adjustment_method` exposes the correction approach.
 
 **`catcher_adjustment_method` overrides the catcher row of `positional_adjustments` — it is
 not applied on top of the positional adjustment. `"positional_default"` means "apply
-`positional_adjustment_method` to catchers unchanged." All other values replace
-`scarcity_premium["C"]` with a position-specific calculation before the zero-sum assertion
-runs.**
+`positional_adjustment_method` to catchers unchanged."**
 
-- `"split_pool"` (default): Catchers are compared only against catchers in a structurally
-  separate pool with budget allocation proportional to roster slot count (`n_C_slots /
-  n_total_primary_hitter_slots × hitter_budget`). Eliminates cross-pool contamination
-  without requiring an empirical discount. C is excluded from the zero-sum assertion (see
-  above).
+- `"split_pool"` (default): C is left out of the shift to a zero sum and of the zero-sum
+  assertion (see above), so it keeps its own premium.
 - `"positional_default"`: Apply `positional_adjustment_method` to catchers unchanged; no
   catcher-specific override. Under `"fvarz"`, this produces the known ~30% catcher
   inflation in thin-pool years.
-- `"partial_offset"`: Empirical fraction of the offset. Not principled; for research use.
+- `"partial_offset"` _(not implemented yet)_: Empirical fraction of the offset. No fraction has
+  been chosen. Not principled; for research use.
 - `"none"`: No positional adjustment (Podhorzer/FanGraphs contrarian view).
 
 The 0.75× hardcoded discount in `priceguide` should be removed once `pool_diagnostics` is
@@ -859,8 +914,8 @@ These fire automatically on every call or run as unit tests with fixture data.
 - **Zero-sum assertion:** `sum(primary_hitter_slots × scarcity_premium[hitter_positions])`
   must equal 0. Enforced as an internal assertion; any deviation is a computation bug, not
   a calibration issue.
-- **Scarcity premium direction:** C and SS scarcity premiums must be positive; OF and 1B
-  must be at or below zero. Automatable as unit tests:
+- **Scarcity premium direction:** On real projections, C and SS scarcity premiums are expected to
+  be positive and OF at or below zero. A property of the player pool, not of the code:
 
   ```r
   expect_gt(scarcity_premium["C"], 0)
@@ -876,17 +931,13 @@ These fire automatically on every call or run as unit tests with fixture data.
 
 Run after implementation with a real projection vintage.
 
-- **$1 calibration check:** When `league_history$prices` is supplied, replacement stat
-  lines at each position should be close to the trimmed mean of the empirical $1 auction
-  pool. Large divergence (more than one standings place in `total_par`) suggests the
+- **$1 calibration check:** When historical prices are available, replacement stat
+  lines at each position should be close to those of `replacement_from_prices()`. Large divergence (more than one standings place in `total_par`) suggests the
   boundary is mis-specified. Not automatable — requires historical price data.
 - **Year-held-out stability:** Replacement stat lines estimated on one projection vintage
   should be similar in relative magnitude across positions to those on another vintage.
   Large year-over-year swings at a single position (not explained by a real talent-pool
   shift) indicate boundary instability.
-- **Budget reconciliation:** If `dollar_values()` produces a total positive-PAR auction
-  pool that deviates from the known auction budget by more than ~$5, the replacement
-  baseline is likely mis-set (too high or too low). Requires a full downstream run.
 
 The formal validation protocol will be specified in Q3 after the implementation exists.
 
@@ -902,4 +953,5 @@ between projected dollar values and actual prices, RMSE, and $1-pool bias. Speci
   SP/RP slot compositions in Moonlight Graham
 - `cliff_threshold = 1.5`: re-derive with K ≥ 4, where cliff detection runs. It is in units of
   `stats::mad()`, scaled once; values tuned before that fix were about 1.48 times stricter
-- `calibration_min_n = 15`: raise to 20 unless calibration sweep shows meaningful degradation
+- `calibration_min_n = 15` (an argument of `replacement_from_prices()`): raise to 20 unless
+  calibration sweep shows meaningful degradation

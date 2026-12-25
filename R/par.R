@@ -83,9 +83,8 @@
 #'   \code{rotostats_error_missing_replacement_attrs}.  Must be built from raw
 #'   projections: \code{normalize_to_season = TRUE} objects abort with
 #'   \code{rotostats_error_stat_units_mismatch}.
-#' @param denominators A named numeric vector of SGP denominators produced by
+#' @param denominators An \code{sgp_denominators} object produced by
 #'   \code{\link{sgp_denominators}}.  Names must match scored categories.
-#'   Must carry \code{attr(., "rate_conversion")}.
 #' @param include_raw Logical scalar.  Default \code{FALSE}.  When \code{TRUE},
 #'   include \code{sgp_[CAT]} and \code{total_sgp} columns (raw SGP before
 #'   replacement subtraction) in the output.  They cover only the side the row is
@@ -111,7 +110,8 @@
 #'   \code{$team_season} data frame.  Required when
 #'   \code{rate_conversion = "blended_pool"} (the default); \code{sgp()} aborts
 #'   with \code{rotostats_error_missing_config_field} when this is \code{NULL}
-#'   and \code{rate_conversion = "blended_pool"}.
+#'   and \code{rate_conversion = "blended_pool"}.  Its \code{$team_season} needs
+#'   the columns described in \code{\link{sgp}}.
 #'
 #' @return A tibble in the shared layout described in [valuation_output]:
 #'   `par_<CAT>` per scored category, the player's SGP minus the

@@ -25,9 +25,8 @@ and \code{attr(., "config")} as non-NULL attributes.  Objects from
 projections: \code{normalize_to_season = TRUE} objects abort with
 \code{rotostats_error_stat_units_mismatch}.}
 
-\item{denominators}{A named numeric vector of SGP denominators produced by
-\code{\link{sgp_denominators}}.  Names must match scored categories.
-Must carry \code{attr(., "rate_conversion")}.}
+\item{denominators}{An \code{sgp_denominators} object produced by
+\code{\link{sgp_denominators}}.  Names must match scored categories.}
 
 \item{include_raw}{Logical scalar.  Default \code{FALSE}.  When \code{TRUE},
 include \code{sgp_[CAT]} and \code{total_sgp} columns (raw SGP before
@@ -59,7 +58,8 @@ when \code{rate_conversion = "fixed_baseline"}.}
 \code{$team_season} data frame.  Required when
 \code{rate_conversion = "blended_pool"} (the default); \code{sgp()} aborts
 with \code{rotostats_error_missing_config_field} when this is \code{NULL}
-and \code{rate_conversion = "blended_pool"}.}
+and \code{rate_conversion = "blended_pool"}.  Its \code{$team_season} needs
+the columns described in \code{\link{sgp}}.}
 }
 \value{
 A tibble in the shared layout described in \link{valuation_output}:

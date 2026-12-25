@@ -212,45 +212,63 @@ RATE_STATS_WITHOUT_FORMULA <- c(
 #' Built-in blended-pool rate-stat formula registry
 #'
 #' @description
-#' Returns the named list of blended-pool formula descriptors consumed by
-#' [sgp()] for linear rate stats. Each entry describes how to turn a player's
-#' per-IP, per-AB or per-PA rate into a poolable numerator, how to blend the player
-#' into the team pool, and which direction (higher-is-better vs lower-is-
-#' better) the resulting SGP takes.
+#' Returns the named list of formulas that [sgp()] uses to turn rate stats into
+#' standings points. Each entry says which playing-time column weights the rate,
+#' how to blend a player into an average team, and whether higher or lower is
+#' better.
 #'
 #' @details
-#' Each entry is a list with five fields:
+#' ## Single-rate entries
+#'
+#' Every entry except OPS is a list with these fields. All but `source_col` are
+#' required.
 #'
 #' \describe{
 #'   \item{`denominator_col`}{Character scalar. Name of the playing-time
 #'     column in `projections` used both as numerator weight and as pool
-#'     denominator (e.g., `"IP"` for pitcher rate stats, `"AB"` for AVG).}
+#'     denominator (e.g., `"IP"` for ERA, `"AB"` for AVG, `"PA"` for OBP).}
 #'   \item{`scale`}{Numeric scalar. Multiplicative factor applied when
 #'     recomposing the blended rate from the summed numerator and summed
-#'     denominator. For ERA and the per-9 stats the scale is `9`; for WHIP,
-#'     AVG, FIP, xFIP, SIERA, xERA, wOBA, and BABIP the scale is `1`.}
+#'     denominator. For ERA and the per-9 stats the scale is `9`; for all others
+#'     it is `1`.}
 #'   \item{`numerator_fn`}{Function `function(rate, denom) -> numeric`.
 #'     Turns a player's rate and playing-time values into the poolable
 #'     numerator (e.g., `ER = ERA * IP / 9`).}
 #'   \item{`direction`}{Character scalar. Either `"inverse"` (lower is
-#'     better — ERA, WHIP, FIP, xFIP, SIERA, xERA, BB/9, HR/9) or
-#'     `"standard"` (higher is better — AVG, K/9). Controls the subtraction
-#'     order in the blended-pool SGP formula.}
-#'   \item{`pool_type`}{Character scalar. Either `"pitcher"` (pool sized from
-#'     `pool_sizes(config)$pitchers` and selected by descending IP) or
-#'     `"batter"` (pool sized from `pool_sizes(config)$batters` and selected
-#'     by descending AB or the entry's `denominator_col`). The pool holds only
-#'     players on that side.}
+#'     better, such as ERA) or `"standard"` (higher is better, such as AVG).
+#'     `inverse_categories` in [league_config()] overrides it when declared.}
+#'   \item{`pool_type`}{Character scalar. Either `"pitcher"` or `"batter"`: the
+#'     side the stat is scored on. The pool holds the players on that side with
+#'     the most `denominator_col`, as many as the league rosters.}
+#'   \item{`source_col`}{Optional character scalar. The column of `projections`
+#'     that holds the rate, when it is not named after the category. For example
+#'     `K%_BATTER` and `K%_PITCHER` both read `"K%"`.}
 #' }
-#'
-#' `source_col` is optional: the projection column to read when it is not named
-#' after the category (e.g., `"K%"` for `K%_BATTER`). OPS has `components`, one
-#' entry each for OBP and SLG, and `combine` in place of the first three fields.
 #' Column names are matched in any letter case.
+#'
+#' ## Multi-component entries
+#'
+#' OPS is a sum of rates with different denominators, so its entry has
+#' `components` in place of `denominator_col`, `scale` and `numerator_fn`. An
+#' entry of this kind needs all four fields:
+#' \describe{
+#'   \item{`components`}{Named list with one element per component. Each name is
+#'     the component's column in `projections` (`OBP` and `SLG`), and each element
+#'     is a list of that component's own `denominator_col`, `scale` and
+#'     `numerator_fn`.}
+#'   \item{`combine`}{How the components are put together. Must be `"sum"`.}
+#'   \item{`direction`, `pool_type`}{As above, for the stat as a whole.}
+#' }
+#' [sgp()] computes each component's effect on the team and adds them up. The
+#' stat's own column is not read.
+#'
+#' ## Approximate weights
 #'
 #' wOBA is weighted by PA and BABIP by AB, as in [rate_stat_denominators()].
 #' Both are close to, but not exactly, the stat's own denominator. The built-in
 #' entries for both are for batters.
+#'
+#' ## Custom registries
 #'
 #' Pass a list of the same shape as `rate_stat_formulas` to [sgp()] to
 #' **fully replace** the default registry (for instance to add a custom
@@ -259,14 +277,19 @@ RATE_STATS_WITHOUT_FORMULA <- c(
 #' defines the entire effective set, not an augmentation of the package
 #' default. Pass `NULL` (the default) to use the package registry.
 #'
-#' @return A named list. Names are uppercase rate-stat category names (with
-#'   `K/9`, `BB/9`, `HR/9` kept in their canonical slashed form); values are
-#'   five-field lists as documented in Details.
+#' @return A named list. Names are uppercase rate-stat category names, such as
+#'   `ERA`, `K/9` and `K%_BATTER`; values are lists as described in Details.
 #'
 #' @seealso [sgp()], [rate_stat_denominators()]
 #'
 #' @examples
 #' rate_stat_formulas()[["ERA"]]
+#'
+#' # source_col: the category and its column have different names
+#' rate_stat_formulas()[["K%_BATTER"]]$source_col
+#'
+#' # components: OPS is OBP weighted by PA plus SLG weighted by AB
+#' names(rate_stat_formulas()[["OPS"]]$components)
 #'
 #' @export
 rate_stat_formulas <- function() {

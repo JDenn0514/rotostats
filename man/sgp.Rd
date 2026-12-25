@@ -19,11 +19,12 @@ sgp(
 )
 }
 \arguments{
-\item{projections}{A data frame with one row per player. Must include a
-column for each scored category in \code{names(denominators)}, plus \code{IP} (for
-ERA/WHIP pool construction) and \code{AB} (for AVG pool construction) when
-those rate stats are scored. Column names are normalized to uppercase at
-entry; no message is emitted for the normalization.
+\item{projections}{A data frame with one row per player. Should include a
+column for each scored category in \code{names(denominators)}. Must include the
+playing-time column behind each scored rate stat, such as \code{IP} for ERA, \code{AB}
+for AVG or \code{PA} for OBP (the \code{denominator_col} in \code{\link[=rate_stat_formulas]{rate_stat_formulas()}}).
+OPS needs \code{OBP}, \code{SLG}, \code{PA} and \code{AB}. Column names are matched in any letter
+case.
 Optional \code{player_type} (\code{"batter"}, \code{"pitcher"} or \code{"two_way"}, any letter
 case) sets the side each row is scored on; \code{"two_way"} rows are scored on
 both. Without it, rows whose \code{pos_eligibility} includes SP, RP or P are
@@ -38,9 +39,9 @@ the \code{rate_conversion} argument when \code{rate_conversion = "blended_pool"}
 
 \item{league_history}{A \code{league_history} S3 object (see \code{\link[=league_history]{league_history()}})
 or a duck-typed list with a \verb{$team_season} data frame.  Required when
-\code{rate_conversion = "blended_pool"}.  \verb{$team_season} must contain \code{IP} and
-\code{AB} columns alongside the rate-stat columns so that IP- and AB-weighted
-baseline means can be computed.}
+\code{rate_conversion = "blended_pool"}.  \verb{$team_season} must always contain \code{IP}
+and \code{AB}, and for each scored rate stat except OPS a column for the stat and
+one for its playing time, from which the baseline is computed.}
 
 \item{rate_conversion}{Character scalar.  One of \code{"blended_pool"} (default),
 \code{"fixed_baseline"}, \code{"per_player"}, \code{"universal_constants"}, or
@@ -78,8 +79,8 @@ See \code{baseline_era}.}
 in the shape returned by \code{\link[=rate_stat_formulas]{rate_stat_formulas()}}, or \code{NULL} (the default)
 to use the package registry. When supplied, the user list \strong{fully
 replaces} the package default — every rate stat the league scores must
-have an entry. This is symmetric with \code{\link[=sgp_denominators]{sgp_denominators()}}'s
-\code{inverse_categories} argument. A scored rate stat with no matching
+have an entry here or in \code{rate_denominators}. This is symmetric with
+\code{\link[=sgp_denominators]{sgp_denominators()}}'s \code{inverse_categories} argument. A scored rate stat with no matching
 registry entry aborts with \code{rotostats_error_unknown_rate_stat_formula};
 a malformed override aborts with \code{rotostats_error_invalid_rate_stat_formula}.}
 
@@ -204,10 +205,22 @@ names containing \code{/} or \verb{\%} need backticks: \code{x$`sgp_K/9`}.
 
 \subsection{\code{total_sgp}}{
 
-\code{total_sgp} is \code{rowSums()} across all \verb{sgp_<CAT>} columns with
-\code{na.rm = FALSE}: any player with a missing per-category SGP also has a
-missing \code{total_sgp}.  This surfaces data quality issues rather than hiding
-them in a partial sum.
+\code{total_sgp} is the sum of the player's \verb{sgp_<CAT>} values. Missing values are
+skipped, so a missing category adds nothing and \code{total_sgp} is never \code{NA}.
+Look at the \verb{sgp_<CAT>} columns to see which categories a total leaves out.
+}
+
+\subsection{Missing values}{
+
+\verb{sgp_<CAT>} is \code{NA} when
+\itemize{
+\item the category belongs to the other side;
+\item the player has no value for the stat, which gives no warning;
+\item the stat is a rate and the player has 0 or missing playing time
+(\code{rotostats_warning_zero_playing_time}); or
+\item \code{projections} has no column for the stat. The category is then \code{NA} for
+everyone (\code{rotostats_warning_missing_category_column}).
+}
 }
 
 \subsection{Validation order}{

@@ -34,8 +34,7 @@ INVERSE_CATEGORIES <- c(
 #' @description
 #' Returns the character vector of scoring categories where a lower value
 #' corresponds to better standings performance (lower-is-better categories).
-#' Used as the Layer-3 fallback in [sgp_denominators()] when neither a
-#' per-call override nor a [league_config()] declaration is present.
+#' Used wherever [league_config()] declares no set of its own.
 #'
 #' @details
 #' The built-in list covers pitcher ratio stats (ERA, WHIP, FIP, XFIP,
@@ -50,6 +49,7 @@ INVERSE_CATEGORIES <- c(
 #' this list in [sgp_denominators()], [sgp()], [par()], [zaa()], [zar()],
 #' [pvm()] and [replacement_level()], so include every lower-is-better
 #' category the league scores (e.g. `c("ERA", "WHIP", "L")`).
+#' [replacement_from_prices()] takes no configuration and always uses this list.
 #'
 #' @return A character vector of category names (all uppercase). The exact
 #'   contents are the package's current starter list; use [league_config()]

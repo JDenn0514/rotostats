@@ -73,7 +73,8 @@ convert_rate_stats <- function(
 #'   playing-time columns `IP`, `AB`, `PA` and `TBF`, which [sgp()] reads from
 #'   the same history, are never inferred as categories.
 #' @param scoring_categories Character vector of category column names, or
-#'   `NULL` (default) to infer from `league_history$team_season`. Explicit
+#'   `NULL` (default) to take the categories of `config`, or without a `config`
+#'   to infer them from `league_history$team_season`. Explicit
 #'   specification suppresses the inference message and is recommended for
 #'   production use.
 #' @param n_teams Positive integer or `NULL` (default). When `NULL`, the number
@@ -124,8 +125,9 @@ convert_rate_stats <- function(
 #'   disables all direction flips (bypasses all three layers).
 #' @param config Optional [`league_config`] object from [league_config()].
 #'   When non-NULL, `config$inverse_categories` is consulted as Layer-2
-#'   fallback when `inverse_categories` is `NULL`. No other fields of `config`
-#'   are used in this function. Default `NULL`.
+#'   fallback when `inverse_categories` is `NULL`. Its batting and pitcher
+#'   categories are used when `scoring_categories` is `NULL`. No other fields of
+#'   `config` are used in this function. Default `NULL`.
 #' @param rate_conversion Character. One of `"blended_pool"` (default) or
 #'   `"fixed_baseline"`. The `"fixed_baseline"` path requires `league_history`
 #'   to already be of class `"sgp_history_transformed"`; otherwise it calls the
@@ -178,8 +180,10 @@ convert_rate_stats <- function(
 #' category-year. Standings position is the direction-aware rank (1 = last
 #' place, `n` = first place). For inverse categories (ERA, WHIP) the rank is
 #' flipped — `n + 1 - rank(total)` — so that lower totals receive higher
-#' rank numbers and the OLS slope is negative. The denominator is
-#' `1 / |weighted_mean_slope|`.
+#' rank numbers and the OLS slope is negative. When `team_season` has a column of
+#' standings points for the category, named `<CAT>_PTS` (e.g. `HR_PTS`), those
+#' points replace the rank, and teams without points are left out. The
+#' denominator is `1 / |weighted_mean_slope|`.
 #'
 #' **`"gap"`**: Mean of adjacent gaps between sorted totals,
 #' `mean(diff(sort(totals)))`, equivalent to `range / (n - 1)`. No rank
@@ -221,9 +225,6 @@ convert_rate_stats <- function(
 #' ```
 #'
 #' ## Dependency notes
-#' The `league_history()` constructor is not yet implemented. A plain list with
-#' a `$team_season` data.frame is accepted as a duck-type fallback.
-#'
 #' `convert_rate_stats()` is a stub only. The
 #' `rate_conversion = "fixed_baseline"` path aborts with
 #' `rotostats_error_not_implemented`.
@@ -239,13 +240,11 @@ convert_rate_stats <- function(
 #'   confirmed. Intermediate MSE under both stable and break DGPs.
 #' - **`exp_decay(0.7)`** — strong decay. Use when a within-year dispersion
 #'   break is known or expected (e.g., rule changes that materially alter
-#'   category spread). Validated in the Q4 Monte Carlo study
-#'   (see `runs/sgp-denom-dgpb-rerun-2026-04-17`): under a 2.5x sigma-shift
-#'   DGP, `exp_decay(0.7)` achieved a 71% MSE reduction versus flat weighting.
+#'   category spread). In a simulation where the spread shifted by a factor of
+#'   2.5, `exp_decay(0.7)` reduced MSE by 71% versus flat weighting.
 #'
 #' For categories where a break year is known, the per-category override
-#' combines a year cutoff with strong decay; for example, the Q7 validation
-#' showed that
+#' combines a year cutoff with strong decay; for example, in a simulation
 #' `category_spec = cal_spec(SB = cal(years = after(2005), weights = exp_decay(0.7)))`
 #' reduced SB MSE by 93.5% relative to the flat baseline while HR MSE changed
 #' by less than 1%, confirming that overrides are isolated to the target

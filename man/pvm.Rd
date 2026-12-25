@@ -19,8 +19,7 @@ pvm(
 \code{attr(., "projections")} and \code{attr(., "config")} attributes
 with \code{attr(., "stat_units") == "raw_projected"}.
 Objects from \code{\link{replacement_from_prices}} carry
-\code{NULL} \code{projections} and are not compatible.
-Must NOT have been produced with \code{multi_pos = "all"}.}
+\code{NULL} \code{projections} and are not compatible.}
 
 \item{include_raw}{Logical scalar (\code{TRUE} or \code{FALSE}).
 Default \code{FALSE}. When \code{TRUE}, prepends one
@@ -91,10 +90,10 @@ The rostered total per category is less than 1.0.
 }}
 
 \item{baseline}{Named numeric vector or \code{NULL} (default). Used only
-when \code{rate_pool = "fixed_baseline"}; silently ignored otherwise.
-Names must be uppercase scored rate-stat category names (e.g., \code{"ERA"},
-\code{"WHIP"}, \code{"AVG"}); values are the fixed reference statistics
-(e.g., \code{c(ERA = 4.20, WHIP = 1.30, AVG = 0.265)}). Names not in
+when \code{rate_pool = "fixed_baseline"}.
+Names must be scored categories, in any letter case, and must cover every
+scored rate stat; values are the fixed reference statistics (e.g.,
+\code{c(ERA = 4.20, WHIP = 1.30, AVG = 0.265)}). Names that are not
 scored categories abort with \code{rotostats_error_category_mismatch}.}
 }
 \value{
@@ -135,11 +134,11 @@ The canonical usage pattern is:
 \item \strong{Above-replacement contribution.} For each player
 \eqn{i} and scored category \eqn{c}:
 \itemize{
-\item Counting stats and AVG: \eqn{contrib = PS[i,c] - RS[c]}
-(higher is better; no sign flip).
-\item ERA, WHIP (lower is better): \eqn{contrib = RS[c] - PS[i,c]}
-(sign-flipped so a below-replacement ERA yields a positive
-contribution).
+\item Higher-is-better stats: \eqn{contrib = PS[i,c] - RS[c]}.
+\item Lower-is-better stats such as ERA: \eqn{contrib = RS[c] - PS[i,c]},
+so an ERA below the replacement ERA is a positive contribution. They are
+the config's \code{inverse_categories} when declared, else
+\code{\link{inverse_categories}()}.
 \item Under \code{sub_replacement = "clip"} (default): sub-replacement
 contributions are floored at 0.
 \item Under \code{sub_replacement = "negative"}: sub-replacement
@@ -149,10 +148,10 @@ contributions are retained as-is.
 players only (see The rostered pool). Depends on \code{rate_pool}:
 \itemize{
 \item \code{"ip_weighted"} (default): counting stats use the simple
-sum of clipped contributions; rate stats (ERA, WHIP) use IP-weighted
-contributions; AVG (and OPS) use AB-weighted contributions. Volume
-weights are \eqn{PS[i,IP] / mean\_rostered\_IP} and
-\eqn{PS[i,AB] / mean\_rostered\_AB} respectively.
+sum of clipped contributions; rate stats use volume-weighted
+contributions. The weight is the player's volume over the rostered
+mean: IP for ERA and WHIP, AB for AVG, PA for OBP and OPS (see
+\code{\link{rate_stat_denominators}}).
 \item \code{"pool_average"} (Zola extras): rate-stat extras are
 computed relative to the mean stat of above-replacement rostered players,
 using \eqn{IP \times (mean\_ERA - player\_ERA) / 9} for ERA and
