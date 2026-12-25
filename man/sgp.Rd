@@ -122,16 +122,20 @@ the \code{rate_stat_formulas} argument (see below).
 Pool constants are derived once from the top-\code{pool_size_p} pitchers (for
 entries with \code{pool_type = "pitcher"}) or top-\code{pool_size_b} batters (for
 entries with \code{pool_type = "batter"}) by the registry's \code{denominator_col}.
+Only players on the category's own side are eligible, so batters' walks never
+enter the SO/BB pool. Players whose side is unknown join a pool only when no
+player is known to be on that side.
 Pool sizes come from \code{pool_sizes(league_config)} and therefore reflect
-the league's roster structure. The pool is then scaled to one average
-team, because SGP denominators measure gaps between teams.
+the league's roster structure. Pool players with a missing rate are left out
+of both sums below. The pool is then scaled to one average team, because SGP
+denominators measure gaps between teams.
 
 For each scored rate stat c with registry entry f the per-player formula
 is:
 
 \preformatted{
   player_num = f$numerator_fn(projections[[c]], projections[[f$denominator_col]])
-  team_share = slots_per_team / players_in_pool
+  team_share = slots_per_team / pool players with a rate and playing time
   pool_num   = team_share * sum( f$numerator_fn(pool[[c]], pool[[f$denominator_col]]) )
   pool_denom = team_share * sum( pool[[f$denominator_col]] )
   blended    = (pool_num + player_num) * f$scale / (pool_denom + player_denom)
@@ -145,6 +149,10 @@ most recent non-excluded year. A \code{cli_inform()} message names the year
 used. The direction flag encodes whether higher or lower rate values
 help the team (ERA / WHIP / FIP / xFIP / SIERA / xERA / BB/9 / HR/9 are
 \code{"inverse"}; AVG and K/9 are \code{"standard"}).
+
+OPS is the sum of two such marginals, OBP weighted by PA and SLG weighted by
+AB. Each is measured against its own pool's average rather than against
+\code{league_history}, whether or not OBP or SLG is also scored.
 }
 
 \subsection{Category direction}{
