@@ -6,7 +6,7 @@
 #
 # Studies:
 #   A — Boundary-band stability: K=3 vs K=1 year-over-year variance
-#   B — Zero-sum invariant under all four catcher_adjustment_method values
+#   B — Zero-sum invariant under all three catcher_adjustment_method values
 #   C — Convergence of the multi-position reassignment loop
 #   D — Dynamic K cap behavior in thin AL-only pools
 #   E — Rank invariance under boundary_rate_method = "raw_ip" across league sizes
@@ -29,9 +29,12 @@
 # 0. Setup
 # ---------------------------------------------------------------------------
 
-SCRIPT_DIR <- normalizePath(dirname(sys.frame(1)$ofile), mustWork = FALSE)
+SCRIPT_DIR <- tryCatch(
+  normalizePath(dirname(sys.frame(1L)$ofile), mustWork = FALSE),
+  error = function(e) ""
+)
 if (!nzchar(SCRIPT_DIR)) {
-  # Fallback when not run via Rscript
+  # Run via Rscript, from the repository root
   SCRIPT_DIR <- normalizePath("inst/simulations", mustWork = FALSE)
 }
 REPO_ROOT <- normalizePath(file.path(SCRIPT_DIR, "../.."), mustWork = FALSE)
@@ -83,8 +86,8 @@ cfg_study_ab <- league_config(
   roster_slots  = c(C = 1L, `1B` = 1L, `2B` = 1L, `3B` = 1L,
                     SS = 1L, OF = 3L, UTIL = 1L),
   pitcher_slots = c(SP = 6L, RP = 3L),
-  categories    = c("HR", "R", "RBI", "SB", "AVG",
-                    "W", "K", "SV", "ERA", "WHIP"),
+  batting_categories = c("HR", "R", "RBI", "SB", "AVG"),
+  pitcher_categories = c("W", "K", "SV", "ERA", "WHIP"),
   league_type   = "mixed",
   budget        = 260L
 )
@@ -95,8 +98,8 @@ cfg_al_12 <- league_config(
   roster_slots  = c(C = 1L, `1B` = 1L, `2B` = 1L, `3B` = 1L,
                     SS = 1L, OF = 3L, DH = 1L, UTIL = 1L),
   pitcher_slots = c(SP = 6L, RP = 3L),
-  categories    = c("HR", "R", "RBI", "SB", "AVG",
-                    "W", "K", "SV", "ERA", "WHIP"),
+  batting_categories = c("HR", "R", "RBI", "SB", "AVG"),
+  pitcher_categories = c("W", "K", "SV", "ERA", "WHIP"),
   league_type   = "AL",
   budget        = 260L
 )
@@ -107,8 +110,8 @@ cfg_al_5 <- league_config(
   roster_slots  = c(C = 1L, `1B` = 1L, `2B` = 1L, `3B` = 1L,
                     SS = 1L, OF = 3L, DH = 1L, UTIL = 1L),
   pitcher_slots = c(SP = 6L, RP = 3L),
-  categories    = c("HR", "R", "RBI", "SB", "AVG",
-                    "W", "K", "SV", "ERA", "WHIP"),
+  batting_categories = c("HR", "R", "RBI", "SB", "AVG"),
+  pitcher_categories = c("W", "K", "SV", "ERA", "WHIP"),
   league_type   = "AL",
   budget        = 260L
 )
@@ -119,8 +122,8 @@ cfg_10team <- league_config(
   roster_slots  = c(C = 1L, `1B` = 1L, `2B` = 1L, `3B` = 1L,
                     SS = 1L, OF = 3L, UTIL = 1L),
   pitcher_slots = c(SP = 6L, RP = 3L),
-  categories    = c("HR", "R", "RBI", "SB", "AVG",
-                    "W", "K", "SV", "ERA", "WHIP"),
+  batting_categories = c("HR", "R", "RBI", "SB", "AVG"),
+  pitcher_categories = c("W", "K", "SV", "ERA", "WHIP"),
   league_type   = "mixed",
   budget        = 260L
 )
@@ -130,8 +133,8 @@ cfg_15team <- league_config(
   roster_slots  = c(C = 1L, `1B` = 1L, `2B` = 1L, `3B` = 1L,
                     SS = 1L, OF = 3L, UTIL = 1L),
   pitcher_slots = c(SP = 6L, RP = 3L),
-  categories    = c("HR", "R", "RBI", "SB", "AVG",
-                    "W", "K", "SV", "ERA", "WHIP"),
+  batting_categories = c("HR", "R", "RBI", "SB", "AVG"),
+  pitcher_categories = c("W", "K", "SV", "ERA", "WHIP"),
   league_type   = "mixed",
   budget        = 260L
 )
@@ -287,7 +290,7 @@ run_study_b <- function(R = R_REPS) {
   message("Study B: Zero-sum invariant (R = ", R, " per method)")
   t0 <- proc.time()["elapsed"]
 
-  methods <- c("split_pool", "positional_default", "partial_offset", "none")
+  methods <- c("split_pool", "positional_default", "none")
   results_b <- vector("list", length(methods))
   names(results_b) <- methods
 
@@ -621,11 +624,6 @@ evaluate_acceptance <- function(res_a, res_b, res_c, res_d, res_e) {
          value     = res_b$by_method[["positional_default"]]$n_violations,
          threshold = "== 0",
          pass      = res_b$by_method[["positional_default"]]$n_violations == 0L),
-
-    list(study = "B", metric = "n_violations[partial_offset]",
-         value     = res_b$by_method[["partial_offset"]]$n_violations,
-         threshold = "== 0",
-         pass      = res_b$by_method[["partial_offset"]]$n_violations == 0L),
 
     list(study = "B", metric = "n_violations[none]",
          value     = res_b$by_method[["none"]]$n_violations,

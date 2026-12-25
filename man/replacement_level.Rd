@@ -129,8 +129,10 @@ normalized, not the projections, so the result can't be used with \code{\link[=z
 \item{rate_denominators}{Named character vector or \code{NULL}.  Extends or
 overrides the built-in rate-stat denominator lookup (see
 \code{\link[=rate_stat_denominators]{rate_stat_denominators()}}), e.g. \code{c(MyStat = "PA")}.  Letter case does not
-matter.  Stored on the result, so \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}} and \code{\link[=pvm]{pvm()}} weight the
-stat by the same volume column.  \code{\link[=sgp]{sgp()}} and \code{\link[=par]{par()}} do not use it.}
+matter.  Stored on the result, so \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}} and \code{\link[=par]{par()}}
+weight the stat by the same volume column.  Also passed to \code{\link[=sgp]{sgp()}} when
+\code{sort_by = "sgp"}; \code{league_history} then needs a column for the stat and one
+for its volume.}
 
 \item{league_history}{A \code{league_history} object from \code{league_history()}
 or \code{NULL}.  Passed to \code{\link[=sgp]{sgp()}} when \code{sort_by = "sgp"}.  With
@@ -200,7 +202,8 @@ vector of within-position SD / global SD per scored category.  SP and
 RP each use the pitchers in that role.}
 \item{\code{method}}{\code{"boundary_band"}.}
 \item{\code{params}}{Named list — convergence info, band/cliff settings,
-iteration count, stat_units, \code{multi_pos}.}
+iteration count, stat_units, \code{multi_pos}, and \code{sp_rp_split_default}, the
+shares that split a single \code{pitcher_slots} number into SP and RP.}
 }
 Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments}
 (one per projection row), \code{rostered} (logical, one per row: inside the

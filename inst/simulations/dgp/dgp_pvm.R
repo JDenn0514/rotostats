@@ -50,7 +50,8 @@ make_sim_config <- function(n_teams) {
     n_teams       = as.integer(n_teams),
     roster_slots  = HITTER_SLOTS_DEFAULT,
     pitcher_slots = PITCHER_SLOTS_DEFAULT,
-    categories    = SCORED_CATS_ALL,
+    batting_categories = SCORED_CATS_HITTER,
+    pitcher_categories = SCORED_CATS_PITCHER,
     league_type   = "mixed",
     budget        = 260L,
     budget_split  = 0.6667
@@ -332,7 +333,7 @@ dgp_pvm <- function(seed, n_teams = 12L, baseline = NULL) {
     pool_diagnostics        = list(),
     method                  = "boundary_band",
     params                  = list(
-      multi_pos = "best",
+      multi_pos = "highest_par",
       n_teams   = n_teams
     )
   )

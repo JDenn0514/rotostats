@@ -176,6 +176,17 @@ treated as 0 in this weighted sum.
 }
 }
 
+\subsection{The replacement baseline}{
+
+\eqn{RS[c]} is the average of the positions' replacement lines, weighted by
+roster slots.  A single \code{pitcher_slots} number is split into SP and RP
+as \code{\link{replacement_level}} split it, including a custom
+\code{replacement_params$sp_rp_split_default}; objects saved by a version that
+did not record the split use the default, 60 percent SP.  A position whose
+line is \code{NA} is left out of that category, for its stat and its slots.
+When no position has the stat, the baseline is 0.
+}
+
 \subsection{The rostered pool}{
 
 Pool denominators, mean volumes and pool means come from rostered players

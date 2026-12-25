@@ -119,6 +119,11 @@ same \code{sgp()} call, against pool constants taken from the players alone,
 so a player whose line equals the replacement line has a PAR of 0 in every
 category.
 
+\code{rate_denominators} given to \code{\link{replacement_level}} are passed on
+to \code{sgp()}, so a custom rate stat is scored as a rate.  Its column and its
+volume column must then be in \code{league_history$team_season}.  An object
+saved by a version that did not store them scores the stat as a counting stat.
+
 \code{sgp()} scores a \code{"two_way"} row on both sides, but \code{par()}
 values each row on the side of its assigned position only.  The raw
 \code{sgp_[CAT]} and \code{total_sgp} columns cover that side too.

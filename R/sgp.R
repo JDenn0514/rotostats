@@ -77,6 +77,23 @@
 #' AB. Each is measured against its own pool's average rather than against
 #' `league_history`, whether or not OBP or SLG is also scored.
 #'
+#' ## Custom denominators
+#'
+#' `rate_denominators` names the playing-time column behind a stat. It changes
+#' `denominator_col` of a built-in entry, or turns a category without an entry
+#' into a rate stat with `scale = 1` and `numerator = rate * volume`, scored on
+#' the side where `league_config` lists it. A custom rate that is a copy of AVG or
+#' ERA therefore gets the same SGP. Its direction follows the rules below, so a
+#' lower-is-better custom rate must be in `inverse_categories`.
+#'
+#' The stat and its volume column must both be in `projections` and in
+#' `league_history$team_season`, which supplies the baseline. OPS with any column
+#' but PA, its usual one, is one rate weighted by that column instead of OBP plus
+#' SLG.
+#'
+#' `rate_stat_formulas` wins when both are given: a stat with an entry there is
+#' computed by that entry, and `rate_denominators` only adds the stats it lacks.
+#'
 #' ## Category direction
 #'
 #' When `league_config` declares `inverse_categories`, that set alone decides
@@ -183,6 +200,11 @@
 #'   `inverse_categories` argument. A scored rate stat with no matching
 #'   registry entry aborts with `rotostats_error_unknown_rate_stat_formula`;
 #'   a malformed override aborts with `rotostats_error_invalid_rate_stat_formula`.
+#' @param rate_denominators Named character vector or `NULL` (the default).
+#'   Volume column of custom or built-in rate stats, e.g. `c(MyStat = "PA")`, as
+#'   in [replacement_level()]. Letter case does not matter, and names that are
+#'   not scored are ignored. See Custom denominators. [par()] passes on the ones
+#'   given to [replacement_level()].
 #'
 #' @return A tibble in the shared layout described in [valuation_output]:
 #'   `sgp_<CAT>` per scored category in the order of `names(denominators)`, then
@@ -263,7 +285,8 @@ sgp <- function(
   baseline_era = NULL,
   baseline_whip = NULL,
   baseline_avg = NULL,
-  rate_stat_formulas = NULL
+  rate_stat_formulas = NULL,
+  rate_denominators = NULL
 ) {
   # -------------------------------------------------------------------------
   # Step 1 — Normalize projections column names to uppercase (silent)
@@ -412,6 +435,24 @@ sgp <- function(
     RATE_STAT_FORMULAS
   } else {
     .validate_rate_stat_formulas(rate_stat_formulas)
+  }
+  if (!is.null(rate_denominators)) {
+    checkmate::assert_character(
+      rate_denominators, names = "named", any.missing = FALSE
+    )
+    names(rate_denominators) <- toupper(names(rate_denominators))
+    # Of a repeated name the last one counts, as in replacement_level()
+    rate_denominators <- rate_denominators[
+      !duplicated(names(rate_denominators), fromLast = TRUE)
+    ]
+    if (!is.null(rate_stat_formulas)) {
+      rate_denominators <- rate_denominators[
+        !names(rate_denominators) %in% names(effective_registry)
+      ]
+    }
+    effective_registry <- .apply_rate_denominators(
+      effective_registry, rate_denominators, scored_cats, league_config
+    )
   }
 
   # Per-category side: "pitcher" or "batter".
@@ -818,6 +859,51 @@ sgp <- function(
     anchor = "none",
     player_type = if (!all(is.na(row_side))) row_side
   )
+}
+
+# Formula registry with the `rate_denominators` overrides of the scored
+# categories applied.
+#
+# rate x volume with scale 1 is enough for any volume-weighted mean: a scale such
+# as ERA's 9 cancels out. A new entry takes its side from the league, and starts
+# with the package's direction.
+#' @noRd
+.apply_rate_denominators <- function(registry, overrides, scored_cats, config) {
+  for (cat in intersect(scored_cats, names(overrides))) {
+    volume_col <- toupper(overrides[[cat]])
+    entry <- registry[[cat]]
+    if (!is.null(entry$denominator_col)) {
+      registry[[cat]]$denominator_col <- volume_col
+      next
+    }
+    # OPS by its usual column is no change
+    if (!is.null(entry) &&
+        identical(volume_col, .rate_volume_cols(cat, "batter")[[cat]])) {
+      next
+    }
+    side <- if (cat %in% toupper(config$batting_categories)) {
+      "batter"
+    } else if (cat %in% toupper(config$pitcher_categories)) {
+      "pitcher"
+    } else {
+      cli::cli_abort(
+        c(
+          "Can't tell whether {.val {cat}} is a batter or a pitcher stat.",
+          "i" = "Score it in {.arg league_config}, or supply an entry with a {.field pool_type} in {.arg rate_stat_formulas}."
+        ),
+        class = "rotostats_error_unknown_rate_stat_formula",
+        call = rlang::caller_env()
+      )
+    }
+    registry[[cat]] <- list(
+      denominator_col = volume_col,
+      scale = 1,
+      numerator_fn = function(rate, denom) rate * denom,
+      direction = if (cat %in% INVERSE_CATEGORIES) "inverse" else "standard",
+      pool_type = side
+    )
+  }
+  registry
 }
 
 # ---------------------------------------------------------------------------

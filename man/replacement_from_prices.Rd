@@ -21,8 +21,9 @@ replacement_from_prices(
 e.g., \code{"1B|3B"}; commas and slashes are converted), and one numeric column
 per scored category.  Optional: \code{player_id}, \code{is_keeper} (logical), and
 \code{player_type} (\code{"batter"} or \code{"pitcher"}), which otherwise follows from
-eligibility.  With a volume column such as \code{IP} or \code{AB}, rate stats of
-players whose volume is 0 count as missing.
+eligibility.  Add the volume column behind each scored rate stat, such as
+\code{IP} for ERA; without it, that rate is averaged without weighting.  A rate
+stat of a player whose volume is 0 counts as missing.
 When \code{player_id} is absent, matching falls back to Unicode-normalized
 name matching.}
 
@@ -70,7 +71,9 @@ rather than from projections.  Returns the same output schema as
 
 The algorithm: filter prices to \code{price <= 1}, exclude known keepers
 (via \code{is_keeper} flag when present, else statistical trimming), and
-compute the mean end-of-season stat line for each position.  No projection
+compute the average end-of-season stat line for each position.  Counting
+stats are simple means; rate stats are weighted by playing time (see the
+section on rate stats).  No projection
 pool, no sorting, no band, no cliff detection, no SP/RP inference.
 
 Only players eligible at a position with a slot count.  A player counts at
@@ -82,12 +85,27 @@ Most useful as a validation layer on \code{replacement_level()} output or as
 the primary method in leagues with 5+ seasons of low-keeper-density
 auction history.
 }
+\section{Rate stats}{
+
+As in \code{\link[=replacement_level]{replacement_level()}}, rate stats are weighted by their volume column
+(\code{\link[=rate_stat_denominators]{rate_stat_denominators()}}: \code{IP} for ERA and WHIP, \code{AB} for AVG, \code{PA} for
+OBP), so a few terrible innings don't count as much as a full season.
+Trimming and positional adjustments weight them too.
+
+A player with a rate but no volume is left out of that rate.  Where no player
+at a position has both, because \code{prices} has no such column, or it is empty or
+not numeric, the line is the simple mean of the players' rates.  Either case
+gives a \code{rotostats_warning_missing_stat} warning.
+}
+
 \section{Trimming}{
 
 Batters and pitchers are trimmed separately.  Each scored stat is put in
 standard deviations of the $1 players on that side, with lower-is-better
 stats (\code{\link[=inverse_categories]{inverse_categories()}}) turned around, and averaged into one score per
-player.  \code{trim_method} then removes players whose score is too high.
+player.  A rate stat counts as its distance from the average rate times playing
+time, or as it is when the volume column is missing.  \code{trim_method} then removes
+players whose score is too high.
 
 A player missing a stat is compared with the other players on the stats they
 do have, and a stat that is the same for everyone is ignored.  Players
