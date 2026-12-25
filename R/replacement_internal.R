@@ -858,6 +858,21 @@ rate_contribution <- function(rate, volume, baseline, in_pool) {
 
 # ---------------------------------------------------------------------------
 
+# .weighted_contribution()
+# rate_contribution() against the players' own volume-weighted mean rate, for
+# comparing players with each other. NA for a player missing the rate or the
+# volume. Differences within rounding error are 0, so that equal rates have no
+# spread.
+#' @noRd
+.weighted_contribution <- function(rate, volume) {
+  out <- rate_contribution(rate, volume, NULL, seq_along(rate))
+  out[abs(out) <= 1e-9 * abs(rate * volume)] <- 0
+  out[is.na(rate) | is.na(volume)] <- NA_real_
+  out
+}
+
+# ---------------------------------------------------------------------------
+
 # Row indices of the ranking pool: the pool_size + K players with the most
 # playing time.
 #' @noRd
@@ -1364,13 +1379,18 @@ kde_trough <- function(x, pool = "$1 player") {
   x_grid <- dens$x
   n <- length(y)
 
-  # A local minimum: y[i] < y[i-1] and y[i] < y[i+1]
-  is_trough <- c(
+  # A local minimum: lower than what is on both sides. Between groups that are
+  # far apart the density is a flat 0; its middle counts as the minimum then.
+  flat <- rle(y)
+  level <- flat$values
+  k <- length(level)
+  is_min <- c(
     FALSE,
-    y[2L:(n - 1L)] < y[1L:(n - 2L)] &
-      y[2L:(n - 1L)] < y[3L:n],
+    level[2L:(k - 1L)] < level[1L:(k - 2L)] & level[2L:(k - 1L)] < level[3L:k],
     FALSE
   )
+  middle <- cumsum(flat$lengths) - flat$lengths %/% 2L
+  is_trough <- seq_len(n) %in% middle[is_min]
 
   lower_peak <- pmin(cummax(y), rev(cummax(rev(y))))
   is_deep <- y <= lower_peak / 2

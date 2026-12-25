@@ -2,6 +2,141 @@
 # split and missing replacement stats, rate_denominators in sgp() and par(), and
 # the options named by the multi_pos = "all" errors.
 
+# --- item 1: replacement_from_prices() -------------------------------------------
+
+missing_stat_95 <- "rotostats_warning_missing_stat"
+
+prices_95 <- function(n = 20L) {
+  withr::with_seed(95, data.frame(
+    year = 2023, player_name = paste0("p", seq_len(4L * n)), price = 1,
+    pos_eligibility = rep(c("C", "OF", "SP", "RP"), each = n),
+    HR = c(sample(3:12, 2L * n, TRUE), rep(NA, 2L * n)),
+    AVG = c(runif(2L * n, .22, .27), rep(NA, 2L * n)),
+    AB = c(runif(2L * n, 100, 450), rep(NA, 2L * n)),
+    K = c(rep(NA, 2L * n), sample(40:120, 2L * n, TRUE)),
+    ERA = c(rep(NA, 2L * n), runif(2L * n, 3.5, 6)),
+    IP = c(rep(NA, 2L * n), runif(2L * n, 20, 120)),
+    is_keeper = FALSE
+  ))
+}
+
+from_prices_95 <- function(prices, ...) {
+  replacement_from_prices(
+    prices, 12, c(C = 1, OF = 3, SP = 6, RP = 3), c("HR", "AVG"), c("K", "ERA"), ...
+  )
+}
+
+test_that("rate lines are weighted by playing time", {
+  pr <- prices_95()
+  s <- expect_no_warning(from_prices_95(pr))$replacement_stats
+  by_pos <- split(pr, factor(pr$pos_eligibility, s$position))
+  weighted <- function(p, rate, vol) {
+    unname(vapply(by_pos[p], function(d) sum(d[[rate]] * d[[vol]]) / sum(d[[vol]]), 0))
+  }
+  expect_equal(s$AVG, c(weighted(c("C", "OF"), "AVG", "AB"), NA, NA))
+  expect_equal(s$ERA, c(NA, NA, weighted(c("SP", "RP"), "ERA", "IP")))
+  expect_equal(s$K[3], mean(by_pos$SP$K)) # counting stats stay simple means
+  # volumes are used, not added to the output
+  expect_named(s, c("position", "HR", "AVG", "K", "ERA", "n_band_players", "cliff_detected"))
+})
+
+test_that("a few terrible innings barely move the ERA line", {
+  pr <- prices_95()
+  before <- from_prices_95(pr)$replacement_stats
+  pr[nrow(pr), c("ERA", "IP")] <- list(54, 1 / 3)
+  after <- from_prices_95(pr)$replacement_stats
+  expect_lt(abs(after$ERA[4] - before$ERA[4]), 0.15)
+  expect_gt(mean(pr$ERA[61:80]), before$ERA[4] + 2) # the simple mean
+})
+
+test_that("without a volume column rates are simple means, with a warning", {
+  pr <- prices_95()
+  expected <- mean(pr$ERA[pr$pos_eligibility == "RP"])
+  unusable <- list(
+    absent = NULL, empty = NA, text = "60", not_finite = Inf
+  )
+  for (ip in unusable) {
+    pr["IP"] <- if (is.null(ip)) list(NULL) else list(rep(ip, nrow(pr)))
+    expect_warning(r <- from_prices_95(pr), "ERA.*IP.*SP, RP", class = missing_stat_95)
+    expect_equal(r$replacement_stats$ERA[4], expected)
+    expect_false(anyNA(r$positional_adjustments))
+  }
+  # the other side is still weighted
+  expect_equal(r$replacement_stats$AVG, from_prices_95(prices_95())$replacement_stats$AVG)
+  # with trimming too
+  pr[c("IP", "is_keeper")] <- NULL
+  expect_warning(r <- from_prices_95(pr), "ERA", class = missing_stat_95)
+  expect_equal(r$replacement_stats$ERA[4], expected)
+})
+
+test_that("a player without a volume is left out of the rate only", {
+  pr <- prices_95()
+  rp <- which(pr$pos_eligibility == "RP")
+  pr$IP[rp[1:3]] <- NA
+  expect_warning(r <- from_prices_95(pr), "3 of 20 at RP", class = missing_stat_95)
+  rest <- rp[-(1:3)]
+  expect_equal(
+    r$replacement_stats$ERA[4], stats::weighted.mean(pr$ERA[rest], pr$IP[rest])
+  )
+  expect_equal(r$replacement_stats$K[4], mean(pr$K[rp]))
+
+  # nobody at the position has one: that line is a simple mean
+  pr$IP[rp] <- NA
+  seen <- character()
+  r <- withCallingHandlers(from_prices_95(pr), warning = function(w) {
+    seen <<- c(seen, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  })
+  expect_match(seen, "no `?IP`?\\) at RP", all = FALSE)
+  expect_equal(r$replacement_stats$ERA[4], mean(pr$ERA[rp]))
+  sp <- pr$pos_eligibility == "SP"
+  expect_equal(r$replacement_stats$ERA[3], stats::weighted.mean(pr$ERA[sp], pr$IP[sp]))
+})
+
+test_that("trimming compares rates by playing time", {
+  pr <- prices_95()
+  pr$is_keeper <- NULL
+  n <- function(era, ip) {
+    pr[61, c("ERA", "IP")] <- list(era, ip)
+    r <- replacement_from_prices(pr, 12, c(RP = 3), character(0), "ERA")
+    r$replacement_stats$n_band_players
+  }
+  full <- n(4.5, 60)
+  expect_identical(n(0, 1), full) # one scoreless inning is no overperformance
+  expect_identical(n(0.5, 150), full - 1L)
+})
+
+test_that("equal rates have no spread, whatever the playing time", {
+  expect_identical(.weighted_contribution(rep(.255, 21), 301:321 + 0), rep(0, 21))
+  expect_identical(.weighted_contribution(c(NA, 1, 3), c(5, NA, 5)), c(NA, NA, 0))
+})
+
+test_that("positional adjustments use playing time as replacement_level() does", {
+  pr <- prices_95()
+  r <- from_prices_95(pr)
+  s <- r$replacement_stats
+  pit <- pr[pr$pos_eligibility %in% c("SP", "RP"), ]
+  slots <- c(SP = 6, RP = 3)
+  ip <- vapply(split(pit$IP, pit$pos_eligibility), mean, 0)[names(slots)]
+  premium <- function(line, scale, sign) {
+    sign * (sum(line * slots) / 9 - line) / scale
+  }
+  pool_era <- stats::weighted.mean(pit$ERA, pit$IP)
+  era <- premium(s$ERA[3:4], stats::sd((pit$ERA - pool_era) * pit$IP), -1) *
+    sum(ip * slots) / 9
+  k <- premium(s$K[3:4], stats::sd(pit$K), 1)
+  expect_equal(unname(r$positional_adjustments[c("SP", "RP")]), (era + k) / 2)
+})
+
+test_that("kde trims a group that is far above the others", {
+  x <- c(seq(-0.9, 0.3, length.out = 37), 3.19, 3.24, 3.26)
+  for (shift in c(0, 1, 20, 1000)) {
+    trough <- kde_trough(x + shift * (x > 1))
+    expect_gt(trough, 0.3)
+    expect_lt(trough, 3.19 + shift)
+  }
+})
+
 config_95 <- function(pitcher_slots = 9L, pitching = c("K", "ERA"), batting = c("HR", "AVG")) {
   suppressWarnings(league_config(
     12L, c(C = 1, `1B` = 1, `2B` = 1, `3B` = 1, SS = 1, OF = 3), pitcher_slots,

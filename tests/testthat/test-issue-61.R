@@ -14,8 +14,8 @@ prices_61 <- function(pos, ..., price = 1) {
   )
 }
 
-# 40 batters and 40 pitchers, each with the stats of their side. The stats are
-# spread evenly, so no trim_method finds an overperformer.
+# 40 batters and 40 pitchers, each with the stats and playing time of their side.
+# The stats are spread evenly, so no trim_method finds an overperformer.
 both_sides_61 <- function() {
   spread <- function(from, to) sample(seq(from, to, length.out = 40))
   pos <- rep(c("C", "1B", "OF", "OF", "SP", "SP", "RP", "RP"), 10)
@@ -26,6 +26,9 @@ both_sides_61 <- function() {
     pr$AVG[!pit] <- spread(.225, .275)
     pr$K[pit] <- spread(70, 110)
     pr$ERA[pit] <- spread(3.9, 5.1)
+    pr$AB <- pr$IP <- NA_real_
+    pr$AB[!pit] <- spread(300, 400)
+    pr$IP[pit] <- spread(60, 80)
   })
   pr
 }
@@ -33,6 +36,15 @@ both_sides_61 <- function() {
 from_prices_61 <- function(prices, slots, bat = c("HR", "AVG"),
                            pit = c("K", "ERA"), min_n = 5L, ...) {
   replacement_from_prices(prices, 12, slots, bat, pit, calibration_min_n = min_n, ...)
+}
+
+# Rates are weighted by playing time (#95)
+line_61 <- function(players, stat) {
+  volume <- c(AVG = "AB", ERA = "IP")[stat]
+  if (is.na(volume)) {
+    return(mean(players[[stat]], na.rm = TRUE))
+  }
+  stats::weighted.mean(players[[stat]], players[[volume]], na.rm = TRUE)
 }
 
 n_players <- function(result) {
@@ -43,7 +55,8 @@ n_players <- function(result) {
 # --- kinds of roster -----------------------------------------------------------
 
 test_that("the issue's example works with SP slots and with double slots", {
-  pr <- prices_61(rep(c("OF", "SP"), 20), HR = rep(c(8, NA), 20), ERA = rep(c(NA, 4.5), 20))
+  pr <- prices_61(rep(c("OF", "SP"), 20), HR = rep(c(8, NA), 20), ERA = rep(c(NA, 4.5), 20),
+                  IP = rep(c(NA, 60), 20))
   both <- from_prices_61(pr, c(OF = 3L, SP = 6L), "HR", "ERA")$replacement_stats
   expect_identical(both$position, c("OF", "SP"))
   expect_identical(both$HR, c(8, NA))
@@ -72,7 +85,7 @@ test_that("SP and RP lines are the means of their own players", {
   for (i in seq_len(nrow(s))) {
     at_pos <- pr[pr$pos_eligibility == s$position[i], ]
     own <- if (s$position[i] %in% c("SP", "RP")) c("K", "ERA") else c("HR", "AVG")
-    expect_equal(unlist(s[i, own]), colMeans(at_pos[own]))
+    expect_equal(unlist(s[i, own]), vapply(own, line_61, 0, players = at_pos))
     expect_true(all(is.na(s[i, setdiff(c("HR", "AVG", "K", "ERA"), own)])))
   }
   expect_named(r$positional_adjustments, s$position)
@@ -118,7 +131,7 @@ test_that("P slots take every pitcher", {
   pr$is_keeper <- FALSE
   s <- from_prices_61(pr, c(OF = 3, P = 9))$replacement_stats
   expect_identical(s$n_band_players, c(20L, 40L))
-  expect_equal(s$ERA[2], mean(pr$ERA, na.rm = TRUE))
+  expect_equal(s$ERA[2], line_61(pr[!is.na(pr$ERA), ], "ERA"))
 })
 
 test_that("positions with few or no $1 players don't disturb the others", {
@@ -141,7 +154,8 @@ test_that("players without a position the league uses don't count", {
   pr <- both_sides_61()
   slots <- c(`1B` = 1, OF = 3, SP = 6)
   # DH, P (no SP/RP inference) and no eligibility, all with extreme stats
-  extra <- prices_61(rep(c("DH", "P", NA), 20), HR = 60, AVG = .4, K = 300, ERA = 1)
+  extra <- prices_61(rep(c("DH", "P", NA), 20), HR = 60, AVG = .4, K = 300, ERA = 1,
+                     AB = 600, IP = 200)
   expect_equal(from_prices_61(rbind(pr, extra), slots), from_prices_61(pr, slots))
   expect_warning(
     expect_null(from_prices_61(extra, slots, min_n = 1L)),
@@ -199,7 +213,8 @@ test_that("a category scored on both sides is on both lines", {
 test_that("rows without a price are dropped with a message", {
   pr <- both_sides_61()
   slots <- c(OF = 3, SP = 6)
-  unsold <- prices_61(rep("OF", 7), HR = 50, AVG = .3, K = NA, ERA = NA, price = NA)
+  unsold <- prices_61(rep("OF", 7), HR = 50, AVG = .3, K = NA, ERA = NA, AB = 500, IP = NA,
+                      price = NA)
   expect_message(r <- from_prices_61(rbind(pr, unsold), slots), "Dropped 7 rows")
   expect_equal(r, expect_no_message(from_prices_61(pr, slots)))
 })
@@ -333,7 +348,7 @@ test_that("a stat without spread neither drops nor keeps a player", {
 })
 
 test_that("identical players are all kept", {
-  same <- prices_61(rep("OF", 21), HR = 8, AVG = .255)
+  same <- prices_61(rep("OF", 21), HR = 8, AVG = .255, AB = 301:321)
   for (method in c("iqr", "mad")) {
     r <- from_prices_61(same, c(OF = 3), pit = character(0), trim_method = method)
     expect_identical(n_players(r), c(OF = 21L))
@@ -390,7 +405,7 @@ test_that("missing stats are skipped with a warning", {
     r <- from_prices_61(pr, c(OF = 3, SP = 6)),
     "3 of 20 at SP", class = missing_stat
   )
-  expect_equal(r$replacement_stats$ERA[2], mean(pr$ERA[sp[-(1:3)]]))
+  expect_equal(r$replacement_stats$ERA[2], line_61(pr[sp[-(1:3)], ], "ERA"))
 })
 
 test_that("a scored category without a column is NA with a warning", {

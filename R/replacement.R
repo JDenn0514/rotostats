@@ -1341,7 +1341,9 @@ replacement_level <- function(
 #'
 #' The algorithm: filter prices to `price <= 1`, exclude known keepers
 #' (via `is_keeper` flag when present, else statistical trimming), and
-#' compute the mean end-of-season stat line for each position.  No projection
+#' compute the average end-of-season stat line for each position.  Counting
+#' stats are simple means; rate stats are weighted by playing time (see the
+#' section on rate stats).  No projection
 #' pool, no sorting, no band, no cliff detection, no SP/RP inference.
 #'
 #' Only players eligible at a position with a slot count.  A player counts at
@@ -1353,11 +1355,24 @@ replacement_level <- function(
 #' the primary method in leagues with 5+ seasons of low-keeper-density
 #' auction history.
 #'
+#' @section Rate stats:
+#' As in [replacement_level()], rate stats are weighted by their volume column
+#' ([rate_stat_denominators()]: `IP` for ERA and WHIP, `AB` for AVG, `PA` for
+#' OBP), so a few terrible innings don't count as much as a full season.
+#' Trimming and positional adjustments weight them too.
+#'
+#' A player with a rate but no volume is left out of that rate.  Where no player
+#' at a position has both, because `prices` has no such column, or it is empty or
+#' not numeric, the line is the simple mean of the players' rates.  Either case
+#' gives a `rotostats_warning_missing_stat` warning.
+#'
 #' @section Trimming:
 #' Batters and pitchers are trimmed separately.  Each scored stat is put in
 #' standard deviations of the $1 players on that side, with lower-is-better
 #' stats ([inverse_categories()]) turned around, and averaged into one score per
-#' player.  `trim_method` then removes players whose score is too high.
+#' player.  A rate stat counts as its distance from the average rate times playing
+#' time, or as it is when the volume column is missing.  `trim_method` then removes
+#' players whose score is too high.
 #'
 #' A player missing a stat is compared with the other players on the stats they
 #' do have, and a stat that is the same for everyone is ignored.  Players
@@ -1369,8 +1384,9 @@ replacement_level <- function(
 #'   e.g., `"1B|3B"`; commas and slashes are converted), and one numeric column
 #'   per scored category.  Optional: `player_id`, `is_keeper` (logical), and
 #'   `player_type` (`"batter"` or `"pitcher"`), which otherwise follows from
-#'   eligibility.  With a volume column such as `IP` or `AB`, rate stats of
-#'   players whose volume is 0 count as missing.
+#'   eligibility.  Add the volume column behind each scored rate stat, such as
+#'   `IP` for ERA; without it, that rate is averaged without weighting.  A rate
+#'   stat of a player whose volume is 0 counts as missing.
 #'   When `player_id` is absent, matching falls back to Unicode-normalized
 #'   name matching.
 #' @param n_teams Positive integer.  Number of teams in the league.
@@ -1572,6 +1588,33 @@ replacement_from_prices <- function(
       }
     }
   }
+  # Volumes that can't be used as weights are missing
+  for (col in intersect(unlist(rate_vols), names(dollar_pool))) {
+    volume <- dollar_pool[[col]]
+    dollar_pool[[col]] <- if (is.numeric(volume)) {
+      replace(as.numeric(volume), !is.finite(volume), NA)
+    } else {
+      rep(NA_real_, nrow(dollar_pool))
+    }
+  }
+  # The rate stats among `rows` that can be weighted, with their volume columns
+  weighted_rates <- function(side, rows) {
+    vols <- rate_vols[[side]]
+    vols[vapply(names(vols), function(cat) {
+      vols[[cat]] %in% names(dollar_pool) &&
+        any(!is.na(dollar_pool[[cat]][rows]) & !is.na(dollar_pool[[vols[[cat]]]][rows]))
+    }, logical(1L))]
+  }
+  # Scored stats of the players in `rows`, on a scale where players can be
+  # compared: a rate is its volume-weighted contribution where it can be weighted
+  comparable_stats <- function(side, rows) {
+    vols <- weighted_rates(side, rows)
+    stats <- dollar_pool[rows, side_cats[[side]], drop = FALSE]
+    stats[names(vols)] <- lapply(names(vols), function(cat) {
+      .weighted_contribution(stats[[cat]], dollar_pool[[vols[[cat]]]][rows])
+    })
+    stats
+  }
 
   # Step 3: Exclude keepers or apply trim_method to each side
   keep <- in_use
@@ -1584,7 +1627,7 @@ replacement_from_prices <- function(
         next
       }
       score <- .overperformance_score(
-        dollar_pool[rows, side_cats[[side]], drop = FALSE], INVERSE_CATEGORIES
+        comparable_stats(side, rows), INVERSE_CATEGORIES
       )
       keep[rows] <- .within_trim_limit(score, trim_method, side)
     }
@@ -1606,33 +1649,69 @@ replacement_from_prices <- function(
     return(NULL)
   }
 
-  # Step 5: Per-position mean stat line. Rates are simple means too, not weighted
-  # by playing time. Categories of the other side stay NA.
+  # Step 5: Per-position mean stat line, with rates weighted by playing time.
+  # Categories of the other side stay NA.
   pos_rows <- stats::setNames(
     lapply(seq_along(positions), function(j) which(plays[, j])), positions
   )
+  side_rows <- list(batter = which(!is_pitcher), pitcher = which(is_pitcher))
+  side_vols <- lapply(stats::setNames(nm = names(side_rows)), function(side) {
+    weighted_rates(side, side_rows[[side]])
+  })
   .warn_missing_band_stats(
     dollar_pool,
     band_rows = pos_rows,
-    line_args = list(
-      batter = list(
-        scored_cats = side_cats$batter, rate_vols = rate_vols$batter
-      ),
-      pitcher = list(
-        scored_cats = side_cats$pitcher, rate_vols = rate_vols$pitcher
+    line_args = lapply(stats::setNames(nm = names(side_rows)), function(side) {
+      list(
+        scored_cats = side_cats[[side]], rate_vols = side_vols[[side]],
+        aux_cols = unname(side_vols[[side]])
       )
-    ),
+    }),
     call = call_env
   )
 
   n_players <- lengths(pos_rows, use.names = FALSE)
   repl_stats_df <- data.frame(position = positions)
   repl_stats_df[cats_upper] <- NA_real_
+  # The same lines with the mean volumes, for the positional adjustments
+  lines_with_volume <- repl_stats_df
+  unweighted <- list() # rate -> positions where it had to be a simple mean
   for (j in seq_along(positions)) {
-    cats <- side_cats[[pos_side[j]]]
-    repl_stats_df[j, cats] <- as.list(compute_replacement_stat_line(
-      dollar_pool[pos_rows[[j]], , drop = FALSE], cats, character(0L), character(0L)
-    ))
+    side <- pos_side[j]
+    cats <- side_cats[[side]]
+    vols <- weighted_rates(side, pos_rows[[j]])
+    line <- compute_replacement_stat_line(
+      dollar_pool[pos_rows[[j]], , drop = FALSE],
+      cats,
+      rate_vols = vols,
+      aux_cols = unname(side_vols[[side]])
+    )
+    repl_stats_df[j, cats] <- as.list(line[cats])
+    lines_with_volume[j, names(line)] <- as.list(line)
+    for (cat in setdiff(names(rate_vols[[side]]), names(vols))) {
+      if (!is.na(line[[cat]])) {
+        label <- paste0("{.val ", cat, "} (no {.field ", rate_vols[[side]][[cat]], "})")
+        unweighted[[label]] <- c(unweighted[[label]], positions[j])
+      }
+    }
+  }
+  if (length(unweighted) > 0L) {
+    cli::cli_warn(
+      c(
+        "Some rate stats could not be weighted by playing time.",
+        stats::setNames(
+          paste0(
+            names(unweighted), " at ",
+            vapply(unweighted, paste, character(1L), collapse = ", ")
+          ),
+          rep("*", length(unweighted))
+        ),
+        "i" = "Their lines are simple means, so a few innings or at-bats count as much as a full season.",
+        "i" = "Add the volume column to {.arg prices} to weight them."
+      ),
+      class = "rotostats_warning_missing_stat",
+      call = call_env
+    )
   }
   repl_stats_df$n_band_players <- n_players
   repl_stats_df$cliff_detected <- FALSE
@@ -1660,16 +1739,17 @@ replacement_from_prices <- function(
   class(fake_config) <- c("league_config", "list")
 
   # Categories are compared in standard deviations of the $1 players on each side
-  pool_scales <- function(cats, rows) {
-    list(scales = vapply(
-      stats::setNames(cats, cats),
-      function(cat) pool_sd(dollar_pool[[cat]][rows]),
-      numeric(1L)
-    ))
-  }
+  adjustment_units <- lapply(stats::setNames(nm = names(side_rows)), function(side) {
+    list(
+      rate_vols = side_vols[[side]],
+      scales = vapply(
+        comparable_stats(side, side_rows[[side]]), pool_sd, numeric(1L)
+      )
+    )
+  })
 
   scarcity_premium <- compute_positional_adjustments(
-    replacement_stats = repl_stats_df,
+    replacement_stats = lines_with_volume,
     config = fake_config,
     positional_adjustment_method = "fvarz",
     catcher_adjustment_method = "split_pool",
@@ -1677,10 +1757,7 @@ replacement_from_prices <- function(
     sgp_denominators = NULL,
     pass_number = 1L,
     verbose = verbose,
-    units = list(
-      batter = pool_scales(side_cats$batter, !is_pitcher),
-      pitcher = pool_scales(side_cats$pitcher, is_pitcher)
-    )
+    units = adjustment_units
   )
 
   # Params
