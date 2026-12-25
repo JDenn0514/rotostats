@@ -1324,10 +1324,10 @@ replacement_level <- function(
 # replacement_from_prices()
 # ---------------------------------------------------------------------------
 
-#' Replacement-level stat lines derived from historical \$1 auction prices
+#' Replacement-level stat lines derived from historical $1 auction prices
 #'
 #' @description
-#' Computes replacement-level stat lines from historical \$1 auction data
+#' Computes replacement-level stat lines from historical $1 auction data
 #' rather than from projections.  Returns the same output schema as
 #' `replacement_level()`, but carries no projections, so [par()], [zar()], and
 #' [pvm()] do not accept it.
@@ -1348,7 +1348,7 @@ replacement_level <- function(
 #'
 #' @section Trimming:
 #' Batters and pitchers are trimmed separately.  Each scored stat is put in
-#' standard deviations of the \$1 players on that side, with lower-is-better
+#' standard deviations of the $1 players on that side, with lower-is-better
 #' stats ([inverse_categories()]) turned around, and averaged into one score per
 #' player.  `trim_method` then removes players whose score is too high.
 #'
@@ -1379,7 +1379,7 @@ replacement_level <- function(
 #'   above the first clear trough past the median in a kernel density estimate
 #'   (errors if either side has none).  Ignored when `is_keeper` is present in
 #'   `prices`.
-#' @param calibration_min_n Positive integer.  Minimum number of \$1 players
+#' @param calibration_min_n Positive integer.  Minimum number of $1 players
 #'   remaining after trimming, batters and pitchers together.  If fewer remain,
 #'   emits `rotostats_warning_calibration_suppressed` and returns `NULL`.
 #'   Default `15L`.
@@ -1391,7 +1391,7 @@ replacement_level <- function(
 #'   suppressed.  `attr(result, "projections")` is `NULL`.
 #'
 #'   Batter positions have `NA` in pitcher categories and the other way round.
-#'   A position without any \$1 player has `NA` in every category and
+#'   A position without any $1 player has `NA` in every category and
 #'   `n_band_players = 0`.  A scored stat that some players are missing is
 #'   averaged over the others, with `rotostats_warning_missing_stat`.
 #'

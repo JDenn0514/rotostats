@@ -2,7 +2,7 @@
 % Please edit documentation in R/replacement.R
 \name{replacement_from_prices}
 \alias{replacement_from_prices}
-\title{Replacement-level stat lines derived from historical \$1 auction prices}
+\title{Replacement-level stat lines derived from historical $1 auction prices}
 \usage{
 replacement_from_prices(
   prices,
@@ -44,7 +44,7 @@ above the first clear trough past the median in a kernel density estimate
 (errors if either side has none).  Ignored when \code{is_keeper} is present in
 \code{prices}.}
 
-\item{calibration_min_n}{Positive integer.  Minimum number of \$1 players
+\item{calibration_min_n}{Positive integer.  Minimum number of $1 players
 remaining after trimming, batters and pitchers together.  If fewer remain,
 emits \code{rotostats_warning_calibration_suppressed} and returns \code{NULL}.
 Default \code{15L}.}
@@ -58,12 +58,12 @@ Same named list schema as \code{replacement_level()} with
 suppressed.  \code{attr(result, "projections")} is \code{NULL}.
 
 Batter positions have \code{NA} in pitcher categories and the other way round.
-A position without any \$1 player has \code{NA} in every category and
+A position without any $1 player has \code{NA} in every category and
 \code{n_band_players = 0}.  A scored stat that some players are missing is
 averaged over the others, with \code{rotostats_warning_missing_stat}.
 }
 \description{
-Computes replacement-level stat lines from historical \$1 auction data
+Computes replacement-level stat lines from historical $1 auction data
 rather than from projections.  Returns the same output schema as
 \code{replacement_level()}, but carries no projections, so \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, and
 \code{\link[=pvm]{pvm()}} do not accept it.
@@ -85,7 +85,7 @@ auction history.
 \section{Trimming}{
 
 Batters and pitchers are trimmed separately.  Each scored stat is put in
-standard deviations of the \$1 players on that side, with lower-is-better
+standard deviations of the $1 players on that side, with lower-is-better
 stats (\code{\link[=inverse_categories]{inverse_categories()}}) turned around, and averaged into one score per
 player.  \code{trim_method} then removes players whose score is too high.
 
