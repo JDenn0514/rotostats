@@ -383,7 +383,7 @@ test_that("TS-16: scarcity premium direction - C and SS positive, OF at or below
   # 1B: mean HR=25, AVG=0.280  (strong batters, large pool)
   # OF: mean HR=22, AVG=0.275  (strong batters, very deep pool)
   # Single set.seed(3L) controls all random draws in this fixture.
-  # Seed 3 gives C=+2.12, SS=+2.43, OF=-0.80 (verified in isolation).
+  # Seed 3 gives C=+0.44, SS=+0.35, OF=-0.10 (in standard deviations).
   set.seed(3L)
   n_c   <- 15L; n_1b <- 15L; n_2b <- 15L; n_3b <- 15L; n_ss <- 15L; n_of <- 45L
   n_h   <- n_c + n_1b + n_2b + n_3b + n_ss + n_of
