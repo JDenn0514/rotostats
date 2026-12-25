@@ -181,16 +181,36 @@ test_that("default output is unchanged", {
   expect_identical(z, quiet_53(
     zar(r, include_raw = TRUE, category_weight = NULL, weight_method = "none")
   ))
+})
 
-  # Values from before the fix
-  i <- match(c("P1", "P76", "P201", "P281"), z$player_id)
-  expect_identical(z$position[i], c("C", "OF", "SP", "RP"))
-  expect_equal(
-    z$total_zaa[i], c(0.4806580025, 0.6642326649, 3.063409798, 0.4789985402),
-    tolerance = 1e-8
+test_that("default totals match hand-computed z-scores", {
+  # Built by hand, so nothing here depends on replacement_level()
+  p <- data.frame(
+    player_id = c("C1", "C2", "S1", "S2", "R1", "R2"),
+    pos_eligibility = c("C", "C", "SP", "SP", "RP", "RP"),
+    HR = c(30, 10, NA, NA, NA, NA), # mean 20, SD 10
+    R = c(80, 60, NA, NA, NA, NA), # mean 70, SD 10
+    K = c(NA, NA, 160, 160, 80, 80), # mean 120, SD 40
+    W = c(NA, NA, 10, 2, 10, 2) # mean 6, SD 4
   )
-  expect_equal(
-    z$total_zar[i], c(1.979303021, -0.3365647912, 4.475194537, 4.159904966),
-    tolerance = 1e-8
+  r <- make_repl(
+    p,
+    league_config(
+      2L, c(C = 1), c(SP = 1, RP = 1),
+      batting_categories = c("HR", "R"), pitcher_categories = c("K", "W")
+    ),
+    position_assignments = stats::setNames(p$pos_eligibility, p$player_id)
   )
+  attr(r, "rostered") <- rep(TRUE, 6L)
+  r$params <- list(multi_pos = "highest_par")
+  r$replacement_stats <- data.frame(
+    position = c("C", "SP", "RP"),
+    HR = c(15, NA, NA), R = c(70, NA, NA), # C: -0.5 + 0
+    K = c(NA, 140, 60), W = c(NA, 6, 4) # SP: 0.5 + 0; RP: -1.5 - 0.5
+  )
+
+  z <- zar(r, include_raw = TRUE)
+  expect_equal(z$total_zaa, c(2, -2, 2, 0, 0, -2))
+  expect_equal(z$total_zar, c(2.5, -1.5, 1.5, -0.5, 2, 0))
+  expect_equal(zaa(replacement = r)$total_zaa, z$total_zaa)
 })
