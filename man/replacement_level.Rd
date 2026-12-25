@@ -123,19 +123,25 @@ validation.  Required when \code{seed_method = "historical_priors"}.}
 \code{league_history$prices} when \code{is_keeper} column is absent.}
 
 \item{multi_pos}{Character scalar.  \code{"highest_par"} (default), \code{"primary"},
-\code{"all"}, or \code{"custom"}.  Controls multi-eligible position assignment.}
+\code{"all"}, or \code{"custom"}.  Controls multi-eligible position assignment.
+\code{"highest_par"} moves a multi-eligible batter to the position where the
+player is worth most over replacement.  Categories are added up in z-score
+units, with rate stats weighted by volume, for either \code{sort_by}.  A move
+that would leave a position with too few players for its roster spots is not
+made.  \code{"primary"} uses the first listed position that has a slot in the
+league.}
 
 \item{position_assignments}{Named character vector (\code{player_id} → position)
 or \code{NULL} (default).  Starting positions; \code{multi_pos = "custom"} keeps them
-unchanged.}
+unchanged.  With \code{"highest_par"}, a batter with only one eligible position
+that has a slot is always assigned to it.}
 
 \item{replacement_params}{Named list.  Override specific entries of
 \code{default_replacement_params} (e.g., \code{list(band_width_K = 2L)}).
 \code{cycle_history_window} (integer, default 5L): depth of the rolling
-assignment-hash history window used to detect higher-order convergence
-cycles (periods 2 through N) in the \code{multi_pos = "highest_par"} loop.
-Increase if you observe non-convergence in pools with many near-boundary
-multi-eligible players.}
+assignment-hash history window used to detect assignments that repeat
+without settling (cycles of 2 through N passes) in the
+\code{multi_pos = "highest_par"} loop.  Longer cycles run until \code{max_iter}.}
 
 \item{max_iter}{Positive integer.  Maximum convergence passes (default \code{25L}).}
 
@@ -170,7 +176,13 @@ iteration count, stat_units.}
 Attributes: \code{stat_units}, \code{config}, \code{projections}, \code{position_assignments}
 (one per projection row), \code{rostered} (logical, one per row: inside the
 league's roster spots, combo slots included), \code{converged}, \code{iterations},
-\code{delta}.
+\code{delta}, \code{cycle_detected}.
+
+\code{converged} is \code{TRUE} only when neither the assignments nor the replacement
+lines change any more.  When the assignments repeat in a cycle instead,
+\code{cycle_detected} is \code{TRUE}, \code{converged} is \code{FALSE}, and a warning of class
+\code{rotostats_warning_assignment_cycle} is given.  The replacement lines,
+\code{position_assignments} and \code{rostered} always come from the same pass.
 }
 \description{
 Computes per-position replacement-level stat lines that serve as the
