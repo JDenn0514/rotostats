@@ -29,6 +29,10 @@ VALUATION_UNITS <- list(
 #' exception: its category weights already state each side's share, so hitters
 #' receive the sum of the batting weights in `attr(valuation, "cat_pct")`.
 #'
+#' In a league that scores no categories on one side, that side's rostered rows
+#' cost $1 each and the other side gets the rest of the money, whatever
+#' `budget_split` or [pvm()]'s weights say.
+#'
 #' A two-way player has a batter row and a pitcher row, each priced on its own
 #' side.
 #'
@@ -63,8 +67,8 @@ VALUATION_UNITS <- list(
 #'       price attributed to the category, in proportion to the player's
 #'       positive value in it. They sum to the price, except that a $1 player
 #'       with no positive category gets 0 in each. `NA` for categories of the
-#'       other side. These are attributions, not the price of buying a
-#'       category.}
+#'       other side, and in every category for a side that scores none. These
+#'       are attributions, not the price of buying a category.}
 #'   }
 #'   With `pivot = TRUE` the identity columns are followed by `method`,
 #'   `dollars`, and `dollars_<CAT>`, ordered by method and then by row.
@@ -386,6 +390,10 @@ dollar_values <- function(
     config$budget_split
   }
   total_budget <- config$n_teams * config$budget
+  scored <- c(
+    batter = length(attr(valuation, "batting_categories")) > 0L,
+    pitcher = length(attr(valuation, "pitcher_categories")) > 0L
+  )
   sides <- list(
     batter = list(name = "hitters", budget = total_budget * split),
     pitcher = list(name = "pitchers", budget = total_budget * (1 - split))
@@ -395,7 +403,15 @@ dollar_values <- function(
     function(side) valuation$rostered & valuation$player_type == side
   )
 
-  for (side in names(sides)) {
+  # Rows of a side without categories have no value, so they cost the $1 minimum
+  # and the other side gets the rest.
+  for (side in names(scored)[!scored]) {
+    minimum <- sum(rows[[side]])
+    sides[[side]]$budget <- minimum
+    sides[[setdiff(names(sides), side)]]$budget <- total_budget - minimum
+  }
+
+  for (side in names(scored)[scored]) {
     name <- sides[[side]]$name
     budget <- sides[[side]]$budget
     n <- sum(rows[[side]])
@@ -415,6 +431,10 @@ dollar_values <- function(
   dollars <- numeric(nrow(valuation))
   for (side in names(sides)) {
     i <- rows[[side]]
+    if (!scored[[side]]) {
+      dollars[i] <- 1
+      next
+    }
     val <- pmax(total[i], 0)
     if (sum(val) == 0) {
       cli::cli_abort(

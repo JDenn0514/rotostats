@@ -18,6 +18,9 @@ CANONICAL_CATEGORIES <- c(
 PRIMARY_BATTER_SLOTS <- c("C", "1B", "2B", "3B", "SS", "OF", "DH")
 
 #' @noRd
+COMBO_BATTER_SLOTS <- c("UTIL", "MI", "CI")
+
+#' @noRd
 VALID_PITCHER_SLOT_NAMES <- c("SP", "RP")
 
 #' @noRd
@@ -43,49 +46,58 @@ VALID_KEEPER_METHODS <- c("salary_adjust", "none")
 #' weights) remain as arguments on the functions that consume them.
 #'
 #' @param n_teams Positive integer. Number of teams in the league. Default 12.
-#' @param roster_slots Named integer vector of batter roster slots by position.
-#'   Combo slots (UTIL, MI, CI) should be included — they count toward league
-#'   depth for pool sizing even though they have no independent replacement
-#'   pool. Positions with zero slots may be omitted.
+#' @param roster_slots Named integer vector of batter roster slots by position:
+#'   `C`, `1B`, `2B`, `3B`, `SS`, `OF`, `DH`, and the combo slots `UTIL`, `MI`,
+#'   `CI`. Each name may appear once. Include the combo slots: the players who
+#'   fill them are rostered and priced. They do not count toward pool sizes,
+#'   because each player is valued at a position of their own, so at least one
+#'   other slot is needed unless no batting categories are scored. Positions
+#'   with zero slots may be omitted.
 #' @param pitcher_slots Either a single integer (total pitcher slots per team;
 #'   SP/RP split inferred downstream) or a named integer vector with names
-#'   from `c("SP", "RP")`. Default `9L`.
+#'   from `c("SP", "RP")`. The total must be at least 1 unless no pitcher
+#'   categories are scored. Default `9L`.
 #' @param batting_categories Character vector of scored batting categories.
 #'   Normalized to uppercase. Required. Validates against
 #'   `CANONICAL_BATTING_CATEGORIES`; categories belonging to the canonical
-#'   pitcher list emit `rotostats_warning_category_side_mismatch`.
+#'   pitcher list emit `rotostats_warning_category_side_mismatch`. May be
+#'   `character(0)` if the league scores only pitching; see [dollar_values()]
+#'   for how such a league is priced. No category may be listed twice, on one
+#'   side or across both.
 #' @param pitcher_categories Character vector of scored pitcher categories.
 #'   Normalized to uppercase. Required. Validates against
 #'   `CANONICAL_PITCHER_CATEGORIES`; categories belonging to the canonical
-#'   batting list emit `rotostats_warning_category_side_mismatch`.
+#'   batting list emit `rotostats_warning_category_side_mismatch`. May be
+#'   `character(0)` if the league scores only batting.
 #' @param inverse_categories Optional character vector of scoring category
 #'   names where a lower value is better (lower-is-better categories, e.g.,
 #'   ERA, WHIP, FIP). Normalized to uppercase at construction. Every element
-#'   must appear in `categories`; unknown names abort with
-#'   `rotostats_error_invalid_inverse_categories`. `NULL` (default) means no
-#'   league-level override; [sgp_denominators()] and future consumers fall
-#'   through to the package lookup ([inverse_categories()]). Pass
-#'   `character(0)` is not valid; use `NULL` for "no override".
+#'   must be a scored category; unknown names abort with
+#'   `rotostats_error_invalid_inverse_categories`. A declared set replaces the
+#'   default list ([inverse_categories()]) in [sgp_denominators()], [sgp()],
+#'   [par()], [zaa()], [zar()], [pvm()], and [replacement_level()], so include
+#'   every lower-is-better category the league scores, e.g.
+#'   `c("ERA", "WHIP", "L")`. `NULL` (default) uses the default list.
+#'   `character(0)` is not valid.
 #' @param league_type One of `"mixed"`, `"AL"`, `"NL"`. Default `"mixed"`.
-#'   Controls DH eligibility and downstream player-pool filtering: `"AL"` /
-#'   `"NL"` cause [replacement_level()] to drop rows where
-#'   `projections$LEAGUE` does not match before computing the replacement
-#'   pool. `"NL"` additionally drops `DH` from `roster_slots` with a warning
-#'   if present. `"mixed"` keeps both leagues.
+#'   Controls downstream player-pool filtering: `"AL"` / `"NL"` cause
+#'   [replacement_level()] to drop rows where `projections$LEAGUE` does not
+#'   match before computing the replacement pool. `"mixed"` keeps both leagues.
+#'   A `DH` slot is allowed in every league type.
 #' @param budget Positive integer. Per-team auction budget in dollars.
 #'   Default `260L`.
 #' @param budget_split Numeric in `(0, 1)`. Fraction of the total league
-#'   budget devoted to batters. Default `0.60`. Calibrate from spending
-#'   history with `calibrate_budget_split()`.
+#'   budget devoted to batters. Default `0.60`.
 #' @param keeper Controls keeper handling in [dollar_values()]. `FALSE`
 #'   (default) = redraft; `TRUE` = keeper league with
 #'   `method = "salary_adjust"` and `salary_col = "salary"`; or a named list
 #'   with
 #'   \describe{
-#'     \item{`is_keeper`}{`TRUE`. Required.}
+#'     \item{`is_keeper`}{`TRUE`, or `FALSE` for a redraft league, in which
+#'       case the other fields are ignored. Required.}
 #'     \item{`method`}{`"salary_adjust"` reprices the players still up for
 #'       auction, see [adjust_keeper_inflation()]; `"none"` only marks the
-#'       keepers. Required.}
+#'       keepers. Required when `is_keeper = TRUE`.}
 #'     \item{`salary_col`}{Column of the `keepers` table that holds contract
 #'       salaries. Default `"salary"`.}
 #'     \item{`keeper_col`}{Optional name of a yes/no keeper flag. Not used by
@@ -145,6 +157,18 @@ league_config <- function(
   batting_categories <- validate_batting_categories(batting_categories)
   pitcher_categories <- validate_pitcher_categories(pitcher_categories)
 
+  # Results have one column per category name, so a name cannot be on both sides.
+  shared <- intersect(batting_categories, pitcher_categories)
+  if (length(shared) > 0L) {
+    cli::cli_abort(
+      c(
+        "{.val {shared}} {?is/are} in both {.arg batting_categories} and {.arg pitcher_categories}.",
+        "i" = "Give each side its own name, e.g. {.val K%_BATTER} and {.val K%_PITCHER}."
+      ),
+      class = "rotostats_error_invalid_categories"
+    )
+  }
+
   # Convenience union — canonical order is batting first, then pitcher.
   categories <- c(batting_categories, pitcher_categories)
 
@@ -158,11 +182,14 @@ league_config <- function(
     )
   }
 
+  check_slot_totals(
+    roster_slots, pitcher_slots, batting_categories, pitcher_categories
+  )
+
   inverse_categories <- validate_inverse_categories(
     inverse_categories,
     categories
   )
-  roster_slots <- drop_dh_for_nl(roster_slots, league_type)
   keeper       <- resolve_keeper(keeper)
 
   structure(
@@ -187,84 +214,133 @@ league_config <- function(
 # Validators
 # ---------------------------------------------------------------------------
 
+# Round numbers that are whole up to floating-point error, keeping names.
+#
+# Returns NULL if any element is not whole, not finite, or too large for an
+# integer.
+#' @noRd
+.as_whole <- function(x) {
+  if (!is.numeric(x) || !all(is.finite(x))) {
+    return(NULL)
+  }
+  out <- round(x)
+  tol <- sqrt(.Machine$double.eps) * pmax(1, abs(x))
+  if (any(abs(x - out) > tol) || any(abs(out) > .Machine$integer.max)) {
+    return(NULL)
+  }
+  stats::setNames(as.integer(out), names(x))
+}
+
 #' @noRd
 validate_n_teams <- function(n_teams) {
-  ok <- is.numeric(n_teams) &&
-    length(n_teams) == 1L &&
-    !is.na(n_teams) &&
-    n_teams > 0 &&
-    isTRUE(all.equal(n_teams, round(n_teams)))
-  if (!ok) {
+  out <- .as_whole(n_teams)
+  if (length(out) != 1L || out <= 0L) {
     cli::cli_abort(
       "{.arg n_teams} must be a single positive integer; got {.val {n_teams}}.",
       class = "rotostats_error_invalid_n_teams"
     )
   }
-  as.integer(n_teams)
+  unname(out)
 }
 
 #' @noRd
 validate_roster_slots <- function(roster_slots) {
-  if (
-    !is.numeric(roster_slots) ||
-      is.null(names(roster_slots)) ||
-      any(names(roster_slots) == "") ||
-      any(!is.finite(roster_slots)) ||
-      any(roster_slots < 0) ||
-      !all(vapply(
-        roster_slots,
-        function(x) isTRUE(all.equal(x, round(x))),
-        logical(1L)
-      ))
-  ) {
+  abort <- function(message) {
     cli::cli_abort(
-      "{.arg roster_slots} must be a named integer vector of non-negative slot counts.",
-      class = "rotostats_error_invalid_roster_slots"
+      message,
+      class = "rotostats_error_invalid_roster_slots",
+      .envir = rlang::caller_env()
     )
   }
-  out <- as.integer(roster_slots)
-  names(out) <- names(roster_slots)
+  out <- .as_whole(roster_slots)
+  nms <- names(out)
+  if (is.null(nms) || any(out < 0L)) {
+    abort(
+      "{.arg roster_slots} must be a named integer vector of non-negative slot counts."
+    )
+  }
+
+  valid <- c(PRIMARY_BATTER_SLOTS, COMBO_BATTER_SLOTS)
+  bad <- setdiff(nms, valid)
+  if (length(bad) > 0L) {
+    abort(c(
+      "Unrecognized slot{?s} in {.arg roster_slots}: {.val {bad}}.",
+      "i" = "Valid slots: {.val {valid}}."
+    ))
+  }
+  repeated <- unique(nms[duplicated(nms)])
+  if (length(repeated) > 0L) {
+    abort(c(
+      "{.arg roster_slots} lists {.val {repeated}} more than once.",
+      "i" = "Give each position one total."
+    ))
+  }
   out
 }
 
 #' @noRd
 validate_pitcher_slots <- function(pitcher_slots) {
-  base_msg <- paste0(
-    "{.arg pitcher_slots} must be a single positive integer or a named ",
-    "integer vector with names from {.val SP} / {.val RP}."
-  )
-
-  if (
-    !is.numeric(pitcher_slots) ||
-      any(!is.finite(pitcher_slots)) ||
-      any(pitcher_slots < 0) ||
-      !all(vapply(
-        pitcher_slots,
-        function(x) isTRUE(all.equal(x, round(x))),
-        logical(1L)
-      ))
-  ) {
-    cli::cli_abort(base_msg, class = "rotostats_error_invalid_pitcher_slots")
-  }
-
-  nms <- names(pitcher_slots)
-  if (is.null(nms)) {
-    if (length(pitcher_slots) != 1L) {
-      cli::cli_abort(base_msg, class = "rotostats_error_invalid_pitcher_slots")
-    }
-    return(as.integer(pitcher_slots))
-  }
-
-  bad <- setdiff(nms, VALID_PITCHER_SLOT_NAMES)
-  if (length(bad) > 0L) {
+  abort <- function(detail = NULL) {
     cli::cli_abort(
-      c(base_msg, "i" = "Unrecognized name{?s}: {.val {bad}}."),
-      class = "rotostats_error_invalid_pitcher_slots"
+      c(
+        paste0(
+          "{.arg pitcher_slots} must be a single integer or a named ",
+          "integer vector with names from {.val SP} / {.val RP}."
+        ),
+        detail
+      ),
+      class = "rotostats_error_invalid_pitcher_slots",
+      .envir = rlang::caller_env()
     )
   }
-  out <- as.integer(pitcher_slots)
-  names(out) <- nms
+
+  out <- .as_whole(pitcher_slots)
+  if (is.null(out) || any(out < 0L)) {
+    abort()
+  }
+  nms <- names(out)
+  if (is.null(nms) && length(out) != 1L) {
+    abort()
+  }
+  bad <- setdiff(nms, VALID_PITCHER_SLOT_NAMES)
+  if (length(bad) > 0L) {
+    abort(c("i" = "Unrecognized name{?s}: {.val {bad}}."))
+  }
+  repeated <- unique(nms[duplicated(nms)])
+  if (length(repeated) > 0L) {
+    abort(c("x" = "{.val {repeated}} is listed more than once."))
+  }
   out
+}
+
+# A side that scores categories needs a player pool to value. A side that
+# scores none may have no slots.
+#' @noRd
+check_slot_totals <- function(
+  roster_slots,
+  pitcher_slots,
+  batting_categories,
+  pitcher_categories,
+  call = rlang::caller_env()
+) {
+  primary <- names(roster_slots) %in% PRIMARY_BATTER_SLOTS
+  if (length(batting_categories) > 0L && sum(roster_slots[primary]) == 0L) {
+    cli::cli_abort(
+      c(
+        "{.arg roster_slots} must have at least one slot at a position when batting categories are scored.",
+        "i" = "Positions: {.val {PRIMARY_BATTER_SLOTS}}. {.val {COMBO_BATTER_SLOTS}} do not count toward pool sizes."
+      ),
+      class = "rotostats_error_invalid_roster_slots",
+      call = call
+    )
+  }
+  if (length(pitcher_categories) > 0L && sum(pitcher_slots) == 0L) {
+    cli::cli_abort(
+      "{.arg pitcher_slots} must total at least 1 when pitcher categories are scored.",
+      class = "rotostats_error_invalid_pitcher_slots",
+      call = call
+    )
+  }
 }
 
 #' @noRd
@@ -284,18 +360,14 @@ validate_league_type <- function(league_type) {
 
 #' @noRd
 validate_budget <- function(budget) {
-  ok <- is.numeric(budget) &&
-    length(budget) == 1L &&
-    !is.na(budget) &&
-    budget > 0 &&
-    isTRUE(all.equal(budget, round(budget)))
-  if (!ok) {
+  out <- .as_whole(budget)
+  if (length(out) != 1L || out <= 0L) {
     cli::cli_abort(
       "{.arg budget} must be a single positive integer; got {.val {budget}}.",
       class = "rotostats_error_invalid_budget"
     )
   }
-  as.integer(budget)
+  unname(out)
 }
 
 #' @noRd
@@ -331,6 +403,14 @@ validate_side_categories <- function(
     )
   }
   cats_upper <- toupper(cats)
+
+  repeated <- unique(cats_upper[duplicated(cats_upper)])
+  if (length(repeated) > 0L) {
+    cli::cli_abort(
+      "{.arg {arg_name}} lists {.val {repeated}} more than once.",
+      class = "rotostats_error_invalid_categories"
+    )
+  }
 
   # Side-mismatch warning: a category present here that the canonical lists
   # assign to the other side. Doesn't block — leagues can score odd combos —
@@ -425,21 +505,6 @@ validate_inverse_categories <- function(x, categories) {
 }
 
 #' @noRd
-drop_dh_for_nl <- function(roster_slots, league_type) {
-  if (league_type == "NL" && "DH" %in% names(roster_slots)) {
-    cli::cli_warn(
-      c(
-        "{.val DH} slot is not valid for {.val NL} leagues; dropping.",
-        "i" = "Use {.code league_type = \"mixed\"} or {.val \"AL\"} for DH-eligible rosters."
-      ),
-      class = "rotostats_warning_dh_dropped_nl"
-    )
-    roster_slots <- roster_slots[names(roster_slots) != "DH"]
-  }
-  roster_slots
-}
-
-#' @noRd
 resolve_keeper <- function(keeper) {
   if (isFALSE(keeper)) {
     return(FALSE)
@@ -461,6 +526,11 @@ resolve_keeper <- function(keeper) {
     )
   }
 
+  # nothing else in the list matters without keepers
+  if (isFALSE(keeper[["is_keeper"]])) {
+    return(FALSE)
+  }
+
   required <- c("is_keeper", "method")
   missing <- setdiff(required, names(keeper))
   if (length(missing) > 0L) {
@@ -469,6 +539,13 @@ resolve_keeper <- function(keeper) {
         "{.arg keeper} list is missing required field{?s}: {.val {missing}}.",
         "i" = "Required fields: {.val {required}}."
       ),
+      class = "rotostats_error_invalid_keeper_config"
+    )
+  }
+
+  if (!isTRUE(keeper[["is_keeper"]])) {
+    cli::cli_abort(
+      "{.arg keeper$is_keeper} must be {.val {TRUE}} or {.val {FALSE}}; got {.val {keeper[['is_keeper']]}}.",
       class = "rotostats_error_invalid_keeper_config"
     )
   }
