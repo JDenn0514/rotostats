@@ -56,20 +56,21 @@
 #'   or \code{"combined"}. Forwarded unchanged to the internal [zaa()] call.
 #'   Controls whether batter z-scores are computed within each position or
 #'   across all batters together.
-#' @param category_weight Named numeric vector or \code{NULL} (default).
-#'   Forwarded unchanged to the internal [zaa()] call. Manual multipliers
-#'   applied to \code{total_zaa} (and therefore \code{total_zar}) per position
-#'   pool label.
+#' @param category_weight Named numeric vector of manual multipliers for
+#'   \code{total_zar} (and \code{total_zaa}), named by position, e.g.
+#'   \code{c(SP = 0.8, RP = 0.8)}, or \code{NULL} (default). See [zaa()].
 #' @param weight_method Character scalar. One of \code{"none"} (default),
-#'   \code{"linear"}, or \code{"sqrt"}. Forwarded unchanged to the internal
-#'   [zaa()] call. Auto-computes category-count normalization. Ignored when
+#'   \code{"linear"}, or \code{"sqrt"}. Scales \code{total_zar} (and
+#'   \code{total_zaa}) by category count, as described in [zaa()]. Ignored when
 #'   \code{category_weight} is supplied.
 #' @param ... Reserved for future use. Forwarded to the internal [zaa()] call.
 #'
 #' @return A tibble in the shared layout described in [valuation_output]:
 #'   `zar_<CAT>` per scored category, then `total_zar`. With
 #'   `include_raw = TRUE` the [zaa()] values precede them. Categories of the
-#'   other side are `NA`, and `total_zar` skips `NA`s.
+#'   other side are `NA`, and `total_zar` skips `NA`s. With `category_weight` or
+#'   `weight_method`, `total_zar` is the sum of the `zar_<CAT>` columns times the
+#'   player's multiplier; the `zar_<CAT>` columns themselves are not scaled.
 #'
 #' @section Sign convention:
 #' Lower-is-better categories, rate or counting, are negated as in [zaa()]: the
@@ -383,6 +384,13 @@ zar <- function(
   # ---------------------------------------------------------------------------
 
   total_zar <- rowSums(zar_matrix, na.rm = TRUE)
+
+  # Weights scale the player and the replacement at their position alike, so
+  # the multiplier of total_zaa applies to the difference. NULL without weights.
+  multiplier <- attr(zaa_result, "multiplier")
+  if (!is.null(multiplier)) {
+    total_zar <- total_zar * multiplier
+  }
 
   # ---------------------------------------------------------------------------
   # Step 6 — Assemble output data frame

@@ -44,12 +44,21 @@ provides \code{stats} and \code{config} via attributes. When \code{NULL}, all ro
 \code{"combined"}. Controls whether batter z-scores are computed within each
 position (\code{"positional"}) or across all batters together (\code{"combined"}).}
 
-\item{category_weight}{Named numeric vector mapping position pool labels
-(e.g., \code{c(SP = 0.8, RP = 0.8)}) to manual multipliers applied to
-\code{total_zaa}. Overrides \code{weight_method} when supplied.}
+\item{category_weight}{Named numeric vector of manual multipliers for
+\code{total_zaa}, named by position (e.g., \code{c(SP = 0.8, RP = 0.8)}). Positions
+are those in the output's \code{position} column and work under every
+\code{pitcher_pool} and \code{batter_pool}. A label from \code{attr(result, "pool_labels")}, such as \code{"ALL_PITCHERS"}, covers the players in that pool
+whose position is not named. Everyone else keeps a multiplier of 1, and a
+name that matches no player gives a
+\code{rotostats_warning_unmatched_category_weight} warning. Overrides
+\code{weight_method} when supplied.}
 
 \item{weight_method}{Character. One of \code{"none"} (default), \code{"linear"}, or
-\code{"sqrt"}. Auto-computes category-count normalization for \code{total_zaa}.
+\code{"sqrt"}. Auto-computes category-count normalization for \code{total_zaa}:
+\code{"linear"} multiplies it by the number of categories the player's pool
+contributes to, divided by the number batters contribute to; \code{"sqrt"} uses
+the square root of that ratio. Each side is counted on its own scored
+categories, leaving out any that are 0 or missing for the whole pool.
 Ignored when \code{category_weight} is supplied.}
 
 \item{...}{Reserved for future use.}
@@ -58,7 +67,7 @@ Ignored when \code{category_weight} is supplied.}
 A tibble in the shared layout described in \link{valuation_output}:
 \verb{zaa_<CAT>} per scored category, then \code{total_zaa}. Each side is normalized
 only against its own pool, so categories of the other side are \code{NA}, and
-\code{total_zaa} skips \code{NA}s. Two further attributes are set:
+\code{total_zaa} skips \code{NA}s. Further attributes:
 \describe{
 \item{\code{attr(result, "pool_labels")}}{Per-row pool used for the z-scores.}
 \item{\code{attr(result, "distribution")}}{List keyed by side
@@ -73,6 +82,9 @@ nested (pool-keyed -> category-keyed) when
 \code{batter_pool = "positional"}; flat (category-keyed) when
 \code{batter_pool = "combined"}. Pitchers: nested when
 \code{pitcher_pool = "split"}, flat otherwise.}
+\item{\code{attr(result, "multiplier")}}{Per-row multiplier applied to
+\code{total_zaa}. Set only when \code{category_weight} or \code{weight_method} is
+used. The \verb{zaa_<CAT>} columns are never scaled.}
 }
 }
 \description{
