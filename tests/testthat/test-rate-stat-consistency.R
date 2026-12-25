@@ -66,8 +66,9 @@ test_that("replacement and z-scores weight OBP by PA", {
   bat <- match(z$player_id[z$player_type == "batter"], up$PLAYER_ID)
   obp <- up$OBP[bat]
   pop_sd <- function(x) sqrt(mean((x - mean(x))^2))
-  zv <- (obp - mean(obp)) / pop_sd(obp) * up$PA[bat]
-  expect_equal(z$zaa_OBP[z$player_type == "batter"], zv / pop_sd(zv))
+  pool <- attr(repl, "rostered")[bat]
+  zv <- (obp - mean(obp[pool])) / pop_sd(obp[pool]) * up$PA[bat]
+  expect_equal(z$zaa_OBP[z$player_type == "batter"], zv / pop_sd(zv[pool]))
 })
 
 test_that("a lower pitcher BB% and batter K% are worth more", {

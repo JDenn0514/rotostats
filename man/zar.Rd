@@ -67,7 +67,11 @@ sd_vol) directly to the band-average stat line from
 \code{replacement$replacement_stats}. Rate stats (ERA/WHIP family and AVG)
 use volume weighting (IP for ERA/WHIP-family; AB for AVG) identical to the
 treatment in \code{\link[=zaa]{zaa()}}. The replacement player is never passed through
-\code{\link[=zaa]{zaa()}} — the distribution is computed once from real rostered players.
+\code{\link[=zaa]{zaa()}} — the distribution is computed once from the rostered players.
+Unrostered players are scored against the same distribution and replacement
+line, so they keep a row and a value. See Pool definition in \code{\link[=zaa]{zaa()}} for what
+happens when \code{replacement} does not say who is rostered or a pool has fewer
+than two rostered players.
 
 SP and RP always use separate replacement baselines regardless of
 \code{pitcher_pool}. \code{pitcher_pool} controls the z-score normalization
@@ -81,8 +85,8 @@ Z-Scores Above Replacement
 As in \code{\link[=zaa]{zaa()}}, a player missing a scored stat gets \code{NA} in that
 category, is left out of the pool's mean and SD, and is counted in a
 \code{rotostats_warning_missing_stat} warning. A category that is constant
-within a pool is 0 for the players who have it, and one that is missing for
-the whole pool is \code{NA}. A category is also \code{NA} for every player at
+among a pool's rostered players is 0 for everyone who has it, and one that all
+of them are missing is \code{NA} for the whole pool. A category is also \code{NA} for every player at
 a position whose replacement line has no value for it.
 }
 

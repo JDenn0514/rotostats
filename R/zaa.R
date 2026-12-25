@@ -5,6 +5,7 @@
 #
 # Internal helpers (not exported):
 #   .pop_sd()          — population SD (denominator n)
+#   .pool_members()    — rows that define each pool (also used by pvm())
 #   .warn_missing_stats() — one warning for all scored stats with gaps
 #   .count_scored()    — categories a group of players contributes to
 #   .manual_multiplier() — per-row multiplier from `category_weight`
@@ -21,7 +22,53 @@
   if (length(x) == 0L) {
     return(NA_real_)
   }
+  # Exactly 0, so rounding error is never used as a divisor
+  if (min(x) == max(x)) {
+    return(0)
+  }
   sqrt(mean((x - mean(x))^2))
+}
+
+# Which rows define their pool: the rostered ones.
+#
+# A pool with fewer than `min_rostered` of them is defined by all its rows, as
+# is every pool when nobody has a flag. Either case warns.
+#
+# Args:
+#   rostered      logical, one per row; NA when unknown (see .rostered_flag())
+#   pools         pool label, one per row; NA for rows whose side scores nothing
+#   min_rostered  fewest rostered rows that can define a pool
+#' @noRd
+.pool_members <- function(rostered, pools, min_rostered, call) {
+  if (all(is.na(rostered))) {
+    cli::cli_warn(
+      c(
+        "{.arg replacement} does not say who is rostered, so every player counts toward the pools.",
+        "i" = "Rebuild it with {.fn replacement_level} to use rostered players only."
+      ),
+      class = "rotostats_warning_unrostered_in_pool",
+      call = call
+    )
+    return(rep(TRUE, length(pools)))
+  }
+  members <- rostered %in% TRUE
+  n_rostered <- tapply(members, pools, sum)
+  n_all <- tapply(members, pools, length)
+  short <- names(n_all)[n_rostered < min_rostered & n_all > n_rostered]
+  if (length(short) > 0L) {
+    lines <- sprintf(
+      "{.val %s}: %d of %d players rostered", short, n_rostered[short], n_all[short]
+    )
+    cli::cli_warn(
+      c(
+        "Too few rostered players to define a pool, so all of its players count toward it.",
+        stats::setNames(lines, rep("*", length(lines)))
+      ),
+      class = "rotostats_warning_unrostered_in_pool",
+      call = call
+    )
+  }
+  members | pools %in% short
 }
 
 # Warn once about players without a value for a stat their side scores.
@@ -92,13 +139,14 @@
 
 # Multiplier of each row under `weight_method` "linear" or "sqrt": categories
 # its pool contributes to, over categories batters contribute to. Each side is
-# counted on its own categories only.
+# counted on its own categories only, over the `in_pool` rows.
 #' @noRd
 .auto_multiplier <- function(
   weight_method,
   stats,
   pool_labels,
   is_pitcher,
+  in_pool,
   batting_categories,
   pitcher_categories
 ) {
@@ -106,14 +154,15 @@
   n_batter <- if (all(is_pitcher)) {
     length(batting_categories)
   } else {
-    .count_scored(stats[!is_pitcher, , drop = FALSE], batting_categories)
+    .count_scored(stats[!is_pitcher & in_pool, , drop = FALSE], batting_categories)
   }
   if (n_batter == 0L) {
     return(out)
   }
   for (rows in split(seq_along(pool_labels), pool_labels)) {
     side <- if (is_pitcher[rows[1L]]) pitcher_categories else batting_categories
-    out[rows] <- .count_scored(stats[rows, , drop = FALSE], side) / n_batter
+    members <- rows[in_pool[rows]]
+    out[rows] <- .count_scored(stats[members, , drop = FALSE], side) / n_batter
   }
   if (weight_method == "sqrt") sqrt(out) else out
 }
@@ -126,8 +175,8 @@
 #'
 #' @description
 #' Computes per-player, per-category z-scores above the within-position average
-#' for rotisserie baseball projection data. The anchor is the position mean:
-#' a player at the position mean gets `total_zaa = 0`.
+#' for rotisserie baseball projection data. The anchor is the mean of the
+#' rostered players at the position: a player at that mean gets `total_zaa = 0`.
 #'
 #' Rate stats (ERA, WHIP, AVG, and the rest of [rate_stat_formulas()]) receive a
 #' two-step volume-weighted treatment: a raw z-score is computed from the
@@ -150,9 +199,10 @@
 #' for a counting stat the player is projected not to earn, such as a starter's
 #' saves.
 #'
-#' When every player in a pool has the same value, or only one has a value,
-#' those players get 0. When nobody in a pool has a value, the category is `NA`
-#' for the whole pool.
+#' When every rostered player in a pool has the same value, or only one has a
+#' value, there is no spread to measure against and everyone with a value gets 0,
+#' unrostered players included. When no rostered player in a pool has a value,
+#' the category is `NA` for the whole pool.
 #'
 #' @param stats A data frame of full-season projected or actual statistics.
 #'   Must include all `config$categories` columns and, when ERA, WHIP, or AVG
@@ -166,9 +216,9 @@
 #' @param config A `league_config` object from [league_config()]. Superseded by
 #'   `attr(replacement, "config")` when `replacement` is supplied.
 #' @param replacement Optional. A `replacement_level()` output object. When
-#'   supplied, restricts the player pool to the rostered pool it defines and
-#'   provides `stats` and `config` via attributes. When `NULL`, all rows in
-#'   `stats` are used and a notice is emitted.
+#'   supplied, pool means and SDs come from the players it marks as rostered,
+#'   and it provides `stats` and `config` via attributes. When `NULL`, all rows
+#'   in `stats` are used and a notice is emitted. See Pool definition.
 #' @param pitcher_pool Character. One of `"combined"` (default), `"split"`, or
 #'   `"none"`. Controls whether SP and RP share a z-score pool.
 #'   `"combined"`: all pitchers in one pool (LPP/FanGraphs approach).
@@ -191,7 +241,8 @@
 #'   `"linear"` multiplies it by the number of categories the player's pool
 #'   contributes to, divided by the number batters contribute to; `"sqrt"` uses
 #'   the square root of that ratio. Each side is counted on its own scored
-#'   categories, leaving out any that are 0 or missing for the whole pool.
+#'   categories, leaving out any that are 0 or missing for all its rostered
+#'   players.
 #'   Ignored when `category_weight` is supplied.
 #' @param ... Reserved for future use.
 #'
@@ -226,10 +277,20 @@
 #' direction; consumers must respect this convention.
 #'
 #' @section Pool definition:
-#' When `replacement` is supplied, only players in
-#' `attr(replacement, "position_assignments")` are scored; fringe players below
-#' the replacement boundary are excluded. When `replacement = NULL`, all rows in
-#' `stats` are used and within-position SD may be inflated by marginal players.
+#' When `replacement` is supplied, means, SDs and category counts come from the
+#' rostered players only: those inside the league's roster spots, as marked by
+#' [replacement_level()]. Every player with an assigned position gets a row,
+#' and unrostered players are scored against that same rostered pool.
+#'
+#' All players of a pool count toward it in three cases:
+#' * `replacement = NULL`: nobody is marked as rostered, so all rows in `stats`
+#'   are used and within-position SD may be inflated by marginal players.
+#' * `replacement` does not say who is rostered, because it was built by hand or
+#'   by an older version of the package.
+#' * Fewer than two players of the pool are rostered, which is too few for an
+#'   SD. Other pools are not affected.
+#'
+#' The last two give a `rotostats_warning_unrostered_in_pool` warning.
 #'
 #' @examples
 #' # Minimal example with explicit stats and config
@@ -512,6 +573,7 @@ zaa <- function(
     keep <- !is.na(row_pools)
     working_stats <- working_stats[keep, , drop = FALSE]
     row_pools <- row_pools[keep]
+    rostered <- .rostered_flag(replacement)[keep]
   } else {
     # No replacement: use the first position on the row's own side
     pos_col <- .column_ci(working_stats, "POS_ELIGIBILITY")
@@ -584,6 +646,22 @@ zaa <- function(
     pool_labels[blank_labels] <- row_pools[blank_labels]
   }
 
+  # Players who set the pool means, SDs and category counts. Everyone else is
+  # scored against them.
+  in_pool <- if (is.null(replacement)) {
+    rep(TRUE, n_players)
+  } else {
+    side_scored <- ifelse(
+      is_pitcher, length(pitcher_categories) > 0L, length(batting_categories) > 0L
+    )
+    .pool_members(
+      rostered,
+      ifelse(side_scored, pool_labels, NA_character_),
+      min_rostered = 2L,
+      call = rlang::caller_env()
+    )
+  }
+
   # ---------------------------------------------------------------------------
   # Step V7 — Warning: weight_method x pitcher_pool = "combined" interaction
   # ---------------------------------------------------------------------------
@@ -594,7 +672,7 @@ zaa <- function(
       is.null(category_weight)
   ) {
     n_pitcher_cats <- .count_scored(
-      working_stats[is_pitcher, , drop = FALSE], pitcher_categories
+      working_stats[is_pitcher & in_pool, , drop = FALSE], pitcher_categories
     )
     cli::cli_warn(
       c(
@@ -653,6 +731,7 @@ zaa <- function(
   for (pool_lbl in unique_pools) {
     pool_rows <- which(pool_labels == pool_lbl)
     pool_data <- working_stats[pool_rows, , drop = FALSE]
+    member <- in_pool[pool_rows]
     n_pool <- length(pool_rows)
 
     if (n_pool == 0L) {
@@ -681,17 +760,20 @@ zaa <- function(
       cat_values[!is.finite(cat_values)] <- NA_real_
       is_inverse <- cat_upper_i %in% inverse_cats
 
-      # Pool statistics come from the players who have the stat
+      # Pool statistics come from the pool members who have the stat
       no_stat <- is.na(cat_values)
-      mean_c <- if (all(no_stat)) NA_real_ else mean(cat_values[!no_stat])
-      sd_c <- .pop_sd(cat_values)
+      known <- cat_values[member & !no_stat]
+      mean_c <- if (length(known) == 0L) NA_real_ else mean(known)
+      sd_c <- .pop_sd(known)
 
       if (!is.na(denom_col_upper)) {
         # ------------------------------------------------------------------
         # Step 2a — Rate stat: raw z-score (unweighted)
         # ------------------------------------------------------------------
-        # Constant (0) or entirely missing (NA) category: no spread to score
-        if (is.na(sd_c) || sd_c == 0) {
+        # No member has the stat (NA) or no spread to score against (0)
+        if (is.na(sd_c)) {
+          z_raw <- rep(NA_real_, n_pool)
+        } else if (sd_c == 0) {
           z_raw <- ifelse(no_stat, NA_real_, 0)
         } else {
           if (is_inverse) {
@@ -738,10 +820,13 @@ zaa <- function(
         # Volume-weight
         z_vol <- z_raw * denom_values
 
-        # Re-standardize: population SD of non-NA volume-weighted z-scores
-        sd_vol_c <- .pop_sd(z_vol)
+        # Re-standardize: population SD of members' non-NA volume-weighted
+        # z-scores
+        sd_vol_c <- .pop_sd(z_vol[member])
 
-        if (is.na(sd_vol_c) || sd_vol_c == 0) {
+        if (is.na(sd_vol_c)) {
+          final_z <- rep(NA_real_, n_pool)
+        } else if (sd_vol_c == 0) {
           # Cannot re-standardize: 0 for non-NA entries, NA preserved
           final_z <- ifelse(is.na(z_vol), NA_real_, 0)
         } else {
@@ -756,8 +841,10 @@ zaa <- function(
         # ------------------------------------------------------------------
         # Step 2 — Counting stat: unweighted z-score
         # ------------------------------------------------------------------
-        if (is.na(sd_c) || sd_c == 0) {
-          # Constant (e.g. all zeros) or entirely missing category
+        if (is.na(sd_c)) {
+          # No member has the stat: the category stays NA for the whole pool
+        } else if (sd_c == 0) {
+          # Constant among members (e.g. all zeros)
           zaa_matrix[pool_rows, zaa_col] <- ifelse(no_stat, NA_real_, 0)
         } else {
           z <- (cat_values - mean_c) / sd_c
@@ -819,7 +906,7 @@ zaa <- function(
     )
   } else if (weight_method != "none") {
     .auto_multiplier(
-      weight_method, working_stats, pool_labels, is_pitcher,
+      weight_method, working_stats, pool_labels, is_pitcher, in_pool,
       batting_categories, pitcher_categories
     )
   }

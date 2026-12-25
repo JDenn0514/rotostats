@@ -54,9 +54,12 @@ test_that("one missing counting stat leaves everyone else's category scored", {
   expect_false(anyNA(z$zar_K[pitcher & !row]))
   expect_gt(diff(range(z$zar_K, na.rm = TRUE)), 1)
 
-  # Pool statistics are those of the pitchers who have the stat
-  k <- p$K[match(z$player_id, p$player_id)][pitcher & !row]
-  expect_equal(z$zaa_K[pitcher & !row], (k - mean(k)) / pop_sd(k))
+  # Pool statistics are those of the rostered pitchers who have the stat
+  k <- p$K[match(z$player_id, p$player_id)]
+  pool <- k[pitcher & !row & z$rostered]
+  expect_equal(
+    z$zaa_K[pitcher & !row], (k[pitcher & !row] - mean(pool)) / pop_sd(pool)
+  )
 })
 
 test_that("a missing stat does not touch other categories or the other side", {
