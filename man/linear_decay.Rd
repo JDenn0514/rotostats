@@ -13,9 +13,10 @@ argument to \code{\link[=sgp_denominators]{sgp_denominators()}} or inside \code{
 \description{
 Returns a sentinel object signalling that \code{sgp_denominators()} should apply
 linearly declining weights proportional to recency rank. Within a window of
-\code{n} years the most recent year receives weight \code{n/n}, one year back receives
-\code{(n-1)/n}, etc. Because all weights are normalized by their sum, only the
-relative ordering matters, not the absolute values.
+\code{n} years the most recent year receives weight \code{n/n}, the next most recent
+year in the window receives \code{(n-1)/n}, and so on down to \code{1/n}. Ranks count
+the years in the window, not calendar years, so gaps (a skipped or excluded
+season) do not affect the weights. Weights are normalized to sum to 1.
 }
 \details{
 \code{linear_decay()} does not return a callable function — it returns a sentinel
