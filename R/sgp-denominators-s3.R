@@ -33,7 +33,8 @@ new_sgp_denominators <- function(
 #' Print method for sgp_denominators objects
 #'
 #' Displays the estimation method, rate-conversion mode, years used, and the
-#' denominator values for each scoring category. When bootstrap CIs are
+#' denominator values for each scoring category, to at least 3 significant
+#' digits. When bootstrap CIs are
 #' present, the replicate count and CI level are also shown.
 #'
 #' @param x An `sgp_denominators` object returned by [sgp_denominators()].
@@ -53,7 +54,16 @@ print.sgp_denominators <- function(x, ...) {
     paste(x$meta$years_used, collapse = ", ")
   ))
   cat(sprintf("  Categories (%d):\n", length(x$denominators)))
-  print(round(x$denominators, 4))
+  # At least 4 decimals, more when the smallest value needs them to show 3
+  # significant digits (AVG denominators are near 0.0015).
+  size <- abs(x$denominators)
+  size <- size[is.finite(size) & size > 0]
+  decimals <- if (length(size) > 0L) {
+    max(4, 2 - floor(log10(min(size))))
+  } else {
+    4
+  }
+  print(round(x$denominators, decimals), digits = 7)
   if (!is.null(x$bootstrap_ci)) {
     cat(sprintf(
       "  Bootstrap CI:    %d replicates at %.0f%% level\n",

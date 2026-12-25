@@ -27,7 +27,9 @@ sgp_denominators(
 \item{league_history}{A \code{league_history} S3 object \strong{or} a plain list with a
 \verb{$team_season} data.frame. The data.frame must contain at minimum \code{year},
 \code{team_id}, and one column per scoring category. Column names are
-case-insensitive; they are normalized to uppercase internally.}
+case-insensitive; they are normalized to uppercase internally. The
+playing-time columns \code{IP}, \code{AB}, \code{PA} and \code{TBF}, which \code{\link[=sgp]{sgp()}} reads from
+the same history, are never inferred as categories.}
 
 \item{scoring_categories}{Character vector of category column names, or
 \code{NULL} (default) to infer from \code{league_history$team_season}. Explicit
@@ -69,7 +71,9 @@ expected range of \code{n} standard normals (see \code{\link[=expected_range_nor
 
 \item{category_spec}{A \code{\link[=cal_spec]{cal_spec()}} object providing per-category overrides
 for \code{years} and/or \code{weights}, or \code{NULL} (default). Build with
-\code{cal_spec(CAT = cal(years = ..., weights = ...))}.}
+\code{cal_spec(CAT = cal(years = ..., weights = ...))}. Names are
+case-insensitive. A name that is not a scored category aborts with
+\code{rotostats_error_invalid_category_spec}.}
 
 \item{outlier_filter}{Logical. When \code{TRUE}, team-season rows whose category
 value falls more than 1.5 × IQR outside the league median for that
@@ -104,8 +108,9 @@ not-yet-implemented \code{\link[=convert_rate_stats]{convert_rate_stats()}} stub
 \code{rotostats_error_not_implemented}.}
 
 \item{roto_pts_col}{Character. Column name for total roto points in
-\code{team_season}. Used only for optional standings validation; not part of
-denominator computation. Default: \code{"roto_pts"}.}
+\code{team_season}, case-insensitive. The column is ignored: it is not inferred
+as a scoring category or reported as unrecognized, and its values are not
+checked or used. Default: \code{"roto_pts"}.}
 
 \item{n_bootstrap}{Non-negative integer. Number of year-level bootstrap
 replicates for CI estimation. \code{0L} (default) disables bootstrapping. When

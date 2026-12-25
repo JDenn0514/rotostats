@@ -5,8 +5,10 @@
 # Constants
 # ---------------------------------------------------------------------------
 
+# Playing-time columns are here because sgp() reads them from the same history
+# to weight rate-stat baselines (PA and TBF for K% / BB%).
 #' @noRd
-METADATA_COLS <- c("YEAR", "TEAM_ID", "IP", "AB")
+METADATA_COLS <- c("YEAR", "TEAM_ID", "IP", "AB", "PA", "TBF")
 
 # ---------------------------------------------------------------------------
 # Weight constructors
@@ -341,9 +343,13 @@ cal <- function(years = NULL, weights = NULL) {
 #' the `category_spec` argument of [sgp_denominators()]. Each named argument
 #' must be a [cal()] object; raw `list()` entries are rejected.
 #'
-#' @param ... Named arguments. Each name is an uppercase scoring category
-#'   (e.g., `SB`, `ERA`) and each value must be a [cal()] object. Categories
-#'   not listed here inherit the global `years` and `weights` defaults.
+#' @param ... Named arguments. Each name is a scoring category (e.g., `SB`,
+#'   `ERA`) and each value must be a [cal()] object. Names are
+#'   case-insensitive and stored in uppercase; a missing or repeated name is an
+#'   error. Quote names that are not valid R names, such as `"K%_BATTER"`.
+#'   Categories not listed here inherit the global `years` and `weights`
+#'   defaults. [sgp_denominators()] aborts if a name is not one of the scored
+#'   categories.
 #'
 #' @return An S3 object of class `"cal_spec"`. Pass as `category_spec` in
 #'   [sgp_denominators()].
@@ -359,6 +365,35 @@ cal <- function(years = NULL, weights = NULL) {
 #' )
 cal_spec <- function(...) {
   entries <- list(...)
+
+  cats <- toupper(names(entries))
+  n_unnamed <- if (is.null(names(entries))) {
+    length(entries)
+  } else {
+    sum(is.na(cats) | !nzchar(cats))
+  }
+  if (n_unnamed > 0L) {
+    cli::cli_abort(
+      c(
+        "Every entry in {.fn cal_spec} must be named with its scoring category.",
+        "x" = "{n_unnamed} entr{?y has/ies have} no name.",
+        "i" = "For example: {.code cal_spec(SB = cal(years = after(2022)))}."
+      ),
+      class = "rotostats_error_invalid_category_spec"
+    )
+  }
+
+  repeated <- unique(cats[duplicated(cats)])
+  if (length(repeated) > 0L) {
+    cli::cli_abort(
+      c(
+        "Each category may appear only once in {.fn cal_spec}, ignoring case.",
+        "x" = "Repeated: {.val {repeated}}."
+      ),
+      class = "rotostats_error_invalid_category_spec"
+    )
+  }
+
   bad <- names(entries)[!vapply(entries, inherits, logical(1L), "cal")]
   if (length(bad) > 0L) {
     cli::cli_abort(
@@ -366,6 +401,7 @@ cal_spec <- function(...) {
       class = "rotostats_error_invalid_category_spec"
     )
   }
+  names(entries) <- cats
   structure(entries, class = "cal_spec")
 }
 

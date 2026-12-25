@@ -16,7 +16,8 @@
 }
 \description{
 Displays the estimation method, rate-conversion mode, years used, and the
-denominator values for each scoring category. When bootstrap CIs are
+denominator values for each scoring category, to at least 3 significant
+digits. When bootstrap CIs are
 present, the replicate count and CI level are also shown.
 }
 \seealso{
