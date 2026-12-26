@@ -15,7 +15,7 @@ rotostats provides statistics and player valuations for rotisserie baseball auct
 | Function audit fixes | ✅ Done | Tracked in issue #70; see `NEWS.md` |
 | Phase 2 — Open items | 🔜 Next | See `plans/follow-ups.md`; designs for options not built yet are in `specs/spec-replacement-*.md` |
 
-**Next action:** Work through `plans/follow-ups.md`, starting with a full run of `inst/simulations/replacement-mc.R` (item 5).
+**Next action:** Work through `plans/follow-ups.md`.
 
 ---
 

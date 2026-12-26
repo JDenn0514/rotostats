@@ -18,6 +18,9 @@ or fix in passing.
 - ~~3. Cross-year owner-identity drift in `tout_wars_auctions`~~ Done in #67, with an
   explicit alias table (`.tw_owner_aliases` in `R/utils-tout-wars.R`). Item 9 lists
   what is still uncertain.
+- ~~5. Study C of `replacement-mc.R` needs a full run~~ Done in #98. Over all 500
+  replications 68% of the pools settled. The cause was a bug in
+  `reassign_positions()`; since the fix all 500 settle, with a median of 4 passes.
 
 ---
 
@@ -29,22 +32,6 @@ or fix in passing.
 longer exists, and fails under `Rscript` before that, because it calls `sys.frame(1)`
 outside `source()`. Copy the two fixes from `inst/simulations/replacement-mc.R`, or
 delete the script: Study E is part of that one.
-
----
-
-## 5. Study C of `replacement-mc.R` needs a full run
-
-**Surfaced:** 2026-12-25, in #96.
-
-Study C asks that 99% of the multi-position pools converge within a median of 5 passes.
-Its recorded result of 100% counted cycles as convergence, which #56 stopped. In a
-20-replication run on 2026-12-25, 13 pools settled (65%), the median was 6 passes, and
-the other 7 ended in `rotostats_warning_assignment_cycle`. The other studies passed.
-#96 saw 1 of 3 settle. Its Study A failure did not repeat with 20 replications.
-
-**Decision needed:** run all 500 replications, then decide whether the target or
-`reassign_positions()` should change. The study's pools have many more multi-position
-players than a real projection set.
 
 ---
 

@@ -945,6 +945,8 @@ category_scales <- function(
 #   rate_vols     named character vector — rate stat -> volume column
 #   repl_rates    data.frame aligned with the rows of `projections` holding each
 #                 player's replacement line, or NULL on pass 1
+#   scale_rates   like `repl_rates`: the lines the pool mean and SD are measured
+#                 with. Differs from `repl_rates` only in position_scores()
 #
 # Returns: numeric vector of composite z-scores, length = nrow(projections).
 # 0 for every player when no category is scored; NA for a player who has no
@@ -959,7 +961,8 @@ compute_pool_zscores <- function(
   order_col,
   inverse_cats,
   rate_vols,
-  repl_rates = NULL
+  repl_rates = NULL,
+  scale_rates = repl_rates
 ) {
   n <- nrow(projections)
   if (length(scored_cats) == 0L) {
@@ -974,17 +977,18 @@ compute_pool_zscores <- function(
     if (!cat %in% names(projections)) {
       next
     }
-    all_vals <- projections[[cat]]
+    all_vals <- scale_vals <- projections[[cat]]
     if (cat %in% names(rate_vols)) {
+      volume <- projections[[rate_vols[[cat]]]]
+      scale_vals <- rate_contribution(
+        all_vals, volume, scale_rates[[cat]], in_pool
+      )
       all_vals <- rate_contribution(
-        rate = all_vals,
-        volume = projections[[rate_vols[[cat]]]],
-        baseline = repl_rates[[cat]],
-        in_pool = in_pool
+        all_vals, volume, repl_rates[[cat]], in_pool
       )
     }
 
-    pool_vals <- all_vals[in_pool]
+    pool_vals <- scale_vals[in_pool]
     mu <- mean(pool_vals, na.rm = TRUE)
     sg <- pool_sd(pool_vals)
 
@@ -1000,6 +1004,35 @@ compute_pool_zscores <- function(
   composite <- rowMeans(z_matrix, na.rm = TRUE)
   composite[is.nan(composite)] <- NA_real_
   composite
+}
+
+# ---------------------------------------------------------------------------
+
+# position_scores()
+# Ranking score of every batter at every position. Rate stats count against the
+# replacement rate of the position, so a player's score depends on where they
+# are. All scores share the pool means and SDs that `scale_rates` gives, which
+# makes a player's score at their own position the one they are ranked with.
+#
+# Args:
+#   projections  data.frame (uppercase column names)
+#   lines        data.frame of replacement lines, one row per position
+#   scale_rates  as for compute_pool_zscores()
+#   ...          its remaining arguments
+#
+# Returns: numeric matrix, one row per player and one column per row of `lines`
+
+#' @noRd
+position_scores <- function(projections, lines, scale_rates, ...) {
+  n <- nrow(projections)
+  scores <- vapply(seq_len(nrow(lines)), function(k) {
+    compute_pool_zscores(
+      projections, ...,
+      repl_rates = lines[rep(k, n), , drop = FALSE],
+      scale_rates = scale_rates
+    )
+  }, numeric(n))
+  matrix(scores, nrow = n)
 }
 
 # ---------------------------------------------------------------------------
@@ -1154,6 +1187,14 @@ compute_par_at_pos <- function(
 # everyone at once would send them all to the same position and back again on the
 # next pass.
 #
+# A moved player is ranked with their score at the new position right away. With
+# the score of the old one, the next pass would rank them differently and could
+# send them back, forever.
+#
+# Two or more players can still displace each other in a loop. When the
+# assignments return to earlier ones, gains up to the smallest in that loop no
+# longer count, so the moves always come to an end.
+#
 # A player moves only when:
 #   - PAR at the new position, with the player counted there, is higher than PAR
 #     at the current one; and
@@ -1164,11 +1205,13 @@ compute_par_at_pos <- function(
 #   eligible      list, one per row: active batter positions the row may play;
 #                 rows with fewer than two never move
 #   projections   data.frame (uppercase column names)
-#   score         numeric ranking score, one per row
+#   score         numeric ranking score at the current position, one per row
 #   n_rostered    named integer vector, players rostered at each batter position
 #   par_args      list of scored_cats, inverse_cats, rate_vols and scales for
 #                 compute_par_at_pos()
 #   K, cliff_vals, cliff_args  as for boundary_band()
+#   score_at      numeric matrix from position_scores(), one column per element
+#                 of `n_rostered`; NULL when `score` is the same everywhere
 #
 # Returns: `assignments` with the moves applied
 
@@ -1182,7 +1225,8 @@ reassign_positions <- function(
   par_args,
   K,
   cliff_vals,
-  cliff_args
+  cliff_args,
+  score_at = NULL
 ) {
   movers <- which(lengths(eligible) > 1L)
   if (length(movers) == 0L) {
@@ -1192,9 +1236,12 @@ reassign_positions <- function(
   projections <- projections[, stats_needed, drop = FALSE]
   mover_stats <- projections[movers, , drop = FALSE]
   positions <- names(n_rostered)
+  if (is.null(score_at)) {
+    score_at <- matrix(score, length(score), length(positions))
+  }
 
   # PAR of the given players against the line formed by the players in `rows`
-  par_against <- function(players, rows, pos) {
+  par_against <- function(players, rows, pos, score) {
     if (length(rows) == 0L) {
       return(rep(-Inf, nrow(players))) # no replacement line to compare with
     }
@@ -1213,15 +1260,19 @@ reassign_positions <- function(
     eligible[movers], function(e) positions %in% e, logical(length(positions))
   ))
   par_at <- function(pos) {
-    out <- par_against(mover_stats, which(assignments %in% pos), pos)
+    out <- par_against(mover_stats, which(assignments %in% pos), pos, score)
     out[!can_play[, match(pos, positions)]] <- -Inf
     out
   }
   par <- vapply(positions, par_at, numeric(length(movers)))
   dim(par) <- c(length(movers), length(positions))
 
-  # The limit only stops a loop among near-ties; the caller detects such cycles
-  for (step in seq_len(10L * length(movers))) {
+  placement <- function() paste(assignments[movers], collapse = "|")
+  seen <- placement() # after each move
+  gains <- numeric(0L) # of those moves
+  min_gain <- 1e-9
+
+  repeat {
     current <- match(assignments[movers], positions)
     par_now <- par[cbind(seq_along(movers), current)]
     par_now[is.na(current)] <- -Inf
@@ -1239,12 +1290,25 @@ reassign_positions <- function(
       to <- positions[col(gain)[opt]]
       i <- movers[m]
       with_player <- sort(c(which(assignments %in% to), i))
-      par_after <- par_against(mover_stats[m, , drop = FALSE], with_player, to)
-      if (par_after - par_now[m] > 1e-9) {
+      moved_score <- replace(score, i, score_at[i, col(gain)[opt]])
+      par_after <- par_against(
+        mover_stats[m, , drop = FALSE], with_player, to, moved_score
+      )
+      if (par_after - par_now[m] > min_gain) {
         from <- assignments[[i]]
         assignments[[i]] <- to
+        score <- moved_score
         for (pos in intersect(c(from, to), positions)) {
           par[, match(pos, positions)] <- par_at(pos)
+        }
+        gains <- c(gains, par_after - par_now[m])
+        loop_start <- match(placement(), seen)
+        if (is.na(loop_start)) {
+          seen <- c(seen, placement())
+        } else {
+          min_gain <- min(gains[loop_start:length(gains)]) + 1e-9
+          seen <- placement()
+          gains <- numeric(0L)
         }
         moved <- TRUE
         break
