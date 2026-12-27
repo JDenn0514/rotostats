@@ -1422,11 +1422,12 @@ replacement_level <- function(
 #' scores is 0, their standard deviation sets the limit instead.
 #'
 #' @section Lower-is-better stats:
-#' Trimming and positional adjustments treat the stats in [inverse_categories()]
-#' as lower-is-better.  This function takes no league configuration, so there is
-#' no way to add others: L, BS, and walks or home runs allowed under the names BB
-#' and HR count as higher-is-better.  Replacement lines are averages and don't
-#' depend on direction.
+#' Trimming and positional adjustments treat the stats in the
+#' `inverse_categories` argument as lower-is-better.  Without it they use the
+#' default list, [inverse_categories()], which leaves out L, BS, and walks or home
+#' runs allowed under the names BB and HR, so a league that scores those has to
+#' pass the argument.  Replacement lines are averages, so direction only affects
+#' them through which players are trimmed.
 #'
 #' @param prices A data frame of historical auction results.  Required columns:
 #'   `year`, `player_name`, `price`, `pos_eligibility` (pipe-delimited,
@@ -1457,6 +1458,14 @@ replacement_level <- function(
 #'   Default `15L`.
 #' @param verbose Logical.  If `TRUE`, emit name-match failure warnings.
 #'   Default `FALSE`.
+#' @param inverse_categories Optional character vector of scored categories where
+#'   a lower value is better, in any case.  As in [league_config()], it replaces
+#'   the default list ([inverse_categories()]), so include every lower-is-better
+#'   category the league scores, e.g. `c("ERA", "WHIP", "L")`.  A name scored for
+#'   both batters and pitchers counts as lower-is-better for both.  Names that
+#'   aren't scored, and `character(0)`, abort with
+#'   `rotostats_error_invalid_inverse_categories`.  `NULL` (default) uses the
+#'   default list.
 #'
 #' @return Same named list schema as `replacement_level()` with
 #'   `method = "prices"` in `params`, or `NULL` when calibration is
@@ -1501,7 +1510,8 @@ replacement_from_prices <- function(
   pitcher_categories,
   trim_method = "iqr",
   calibration_min_n = 15L,
-  verbose = FALSE
+  verbose = FALSE,
+  inverse_categories = NULL
 ) {
   call_env <- rlang::caller_env()
 
@@ -1540,6 +1550,7 @@ replacement_from_prices <- function(
   names(prices) <- toupper(names(prices))
   prices$POS_ELIGIBILITY <- .normalize_eligibility(prices$POS_ELIGIBILITY)
   cats_upper <- unique(toupper(categories))
+  inverse_categories <- validate_inverse_categories(inverse_categories, cats_upper)
   side_cats <- list(
     batter = unique(toupper(batting_categories)),
     pitcher = unique(toupper(pitcher_categories))
@@ -1676,7 +1687,8 @@ replacement_from_prices <- function(
         next
       }
       score <- .overperformance_score(
-        comparable_stats(side, rows), INVERSE_CATEGORIES
+        comparable_stats(side, rows),
+        .effective_inverse_categories(list(inverse_categories = inverse_categories))
       )
       keep[rows] <- .within_trim_limit(score, trim_method, side)
     }
@@ -1785,6 +1797,7 @@ replacement_from_prices <- function(
     batting_categories = batting_categories,
     pitcher_categories = pitcher_categories
   )
+  fake_config$inverse_categories <- inverse_categories # NULL adds no field
   class(fake_config) <- c("league_config", "list")
 
   # Categories are compared in standard deviations of the $1 players on each side

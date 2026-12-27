@@ -757,16 +757,18 @@ replacement_from_prices(
   pitcher_categories,
   trim_method   = "iqr",     # "iqr" | "mad" | "kde"
   calibration_min_n = 15L,
-  verbose       = FALSE
+  verbose       = FALSE,
+  inverse_categories = NULL  # lower-is-better scored stats; NULL = package default list
 )
 ```
 
 `projections` is not an input. `sort_by`, `band_width`, `cliff_threshold`, `cliff_method`,
 `sp_ip_threshold`, `boundary_method`, `seed_method`, `normalize_to_season`, and all iteration
 parameters do not apply and must not appear in the signature. The function takes no
-`league_config` either, so the default lower-is-better list (`inverse_categories()`) applies. A
-league that scores L, BS, or pitcher BB or HR under plain names gets the wrong direction for them in
-trimming and positional adjustments.
+`league_config` either. `inverse_categories` works as in `league_config()`: a declared set replaces
+the default lower-is-better list (`inverse_categories()`) in trimming and positional adjustments,
+and every element must be a scored category. A league that scores L, BS, or pitcher BB or HR under
+plain names has to declare them, because the default list leaves them out.
 
 **Algorithm:**
 1. Drop rows without a price, with a message, and keep `price <= 1`.
@@ -774,7 +776,7 @@ trimming and positional adjustments.
    pitcher. A pitcher listed only as `P` feeds no SP or RP line; there is no role inference.
 3. Remove `is_keeper == TRUE` rows when the column is present. Otherwise trim each side
    separately. A player's score is the mean of their stats in standard deviations of the side's
-   $1 players, with the default lower-is-better categories negated. A rate stat counts as
+   $1 players, with the lower-is-better categories negated. A rate stat counts as
    `(rate − pool rate) × volume`, or as the plain rate when no player on that side has a volume.
    The score is standardized again among the players who have the same stats. Stats without spread
    are ignored. `"iqr"` and `"mad"` use the standard deviation where their own spread is 0.

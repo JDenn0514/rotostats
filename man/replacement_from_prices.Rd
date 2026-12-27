@@ -12,7 +12,8 @@ replacement_from_prices(
   pitcher_categories,
   trim_method = "iqr",
   calibration_min_n = 15L,
-  verbose = FALSE
+  verbose = FALSE,
+  inverse_categories = NULL
 )
 }
 \arguments{
@@ -52,6 +53,15 @@ Default \code{15L}.}
 
 \item{verbose}{Logical.  If \code{TRUE}, emit name-match failure warnings.
 Default \code{FALSE}.}
+
+\item{inverse_categories}{Optional character vector of scored categories where
+a lower value is better, in any case.  As in \code{\link[=league_config]{league_config()}}, it replaces
+the default list (\code{\link[=inverse_categories]{inverse_categories()}}), so include every lower-is-better
+category the league scores, e.g. \code{c("ERA", "WHIP", "L")}.  A name scored for
+both batters and pitchers counts as lower-is-better for both.  Names that
+aren't scored, and \code{character(0)}, abort with
+\code{rotostats_error_invalid_inverse_categories}.  \code{NULL} (default) uses the
+default list.}
 }
 \value{
 Same named list schema as \code{replacement_level()} with
@@ -115,11 +125,12 @@ scores is 0, their standard deviation sets the limit instead.
 
 \section{Lower-is-better stats}{
 
-Trimming and positional adjustments treat the stats in \code{\link[=inverse_categories]{inverse_categories()}}
-as lower-is-better.  This function takes no league configuration, so there is
-no way to add others: L, BS, and walks or home runs allowed under the names BB
-and HR count as higher-is-better.  Replacement lines are averages and don't
-depend on direction.
+Trimming and positional adjustments treat the stats in the
+\code{inverse_categories} argument as lower-is-better.  Without it they use the
+default list, \code{\link[=inverse_categories]{inverse_categories()}}, which leaves out L, BS, and walks or home
+runs allowed under the names BB and HR, so a league that scores those has to
+pass the argument.  Replacement lines are averages, so direction only affects
+them through which players are trimmed.
 }
 
 \examples{
