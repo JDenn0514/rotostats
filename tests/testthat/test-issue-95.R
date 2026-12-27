@@ -158,8 +158,10 @@ projections_95 <- function() {
 }
 
 # The baseline behind contrib_<cat>: a player's stat minus the contribution
-baseline_95 <- function(repl, cat) {
-  v <- suppressWarnings(pvm(repl, include_raw = TRUE, sub_replacement = "negative"))
+baseline_95 <- function(repl, cat, ...) {
+  v <- suppressWarnings(
+    pvm(repl, include_raw = TRUE, sub_replacement = "negative", ...)
+  )
   proj <- attr(repl, "projections")
   sign <- if (cat == "ERA") -1 else 1
   gap <- proj[[cat]][match(v$player_id, proj$PLAYER_ID)] -
@@ -215,9 +217,10 @@ test_that("a missing replacement stat is left out with its slots", {
     baseline_95(r, "ERA"),
     sum(s$ERA[match(c("SP", "RP"), s$position)] * c(6, 3)) / 9, tolerance = 1e-6
   )
-  # missing at every position of the side: 0, as before
+  # missing at every position of the side: 0 on request (#104)
   r$replacement_stats$K <- NA_real_
-  expect_equal(baseline_95(r, "K"), 0)
+  expect_error(baseline_95(r, "K"), class = "rotostats_error_no_replacement_stat")
+  expect_equal(baseline_95(r, "K", missing_replacement = "zero"), 0)
 })
 
 # --- item 4: sgp(), par() and the SGP ranking ------------------------------------

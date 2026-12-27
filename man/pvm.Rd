@@ -10,7 +10,8 @@ pvm(
   cat_pct = "auto",
   rate_pool = "ip_weighted",
   sub_replacement = "clip",
-  baseline = NULL
+  baseline = NULL,
+  missing_replacement = c("error", "zero", "omit")
 )
 }
 \arguments{
@@ -95,6 +96,23 @@ Names must be scored categories, in any letter case, and must cover every
 scored rate stat; values are the fixed reference statistics (e.g.,
 \code{c(ERA = 4.20, WHIP = 1.30, AVG = 0.265)}). Names that are not
 scored categories abort with \code{rotostats_error_category_mismatch}.}
+
+\item{missing_replacement}{What to do with a stat that has no replacement
+level at any position, usually because the projections lack it for the
+players near replacement level. See The replacement baseline.
+\itemize{
+\item \code{"error"} (default): abort with
+\code{rotostats_error_no_replacement_stat}, naming the stat.
+\item \code{"zero"}: use 0 as the replacement level, so all production
+counts as above replacement. For counting stats where more is better
+only: a rate stat, or a counting stat where less is better, still
+aborts.
+\item \code{"omit"}: leave the stat out, as \code{\link{zar}} and
+\code{\link{par}} do. Its columns are \code{NA} and it adds nothing to
+\code{total_pvm}. The weights of the other categories don't change, so
+totals are smaller, but \code{\link{dollar_values}} still divides each
+side's whole budget.
+}}
 }
 \value{
 A tibble in the shared layout described in \link{valuation_output}:
@@ -105,7 +123,8 @@ sum to 1 per category; with \code{"negative"} their positive shares sum to 1.
 Unrostered players' shares are not part of those sums. With
 \code{include_raw = TRUE}, \verb{contrib_<CAT>} columns (contribution above
 replacement before volume weighting) precede them. Categories of the
-other side are \code{NA}.
+other side are \code{NA}, as are those left out by
+\code{missing_replacement = "omit"}.
 
 The attribute \code{cat_pct} holds the category weights used for \code{total_pvm}.
 }
@@ -183,7 +202,11 @@ as \code{\link{replacement_level}} split it, including a custom
 \code{replacement_params$sp_rp_split_default}; objects saved by a version that
 did not record the split use the default, 60 percent SP.  A position whose
 line is \code{NA} is left out of that category, for its stat and its slots.
-When no position has the stat, the baseline is 0.
+When no position with roster slots has the stat, \code{missing_replacement}
+says what to do. The baseline of a rate stat under
+\code{rate_pool = "fixed_baseline"} is the one in \code{baseline}, so there
+only its \code{contrib_[CAT]} column needs the replacement line, and is
+\code{NA} without it.
 }
 
 \subsection{The rostered pool}{
