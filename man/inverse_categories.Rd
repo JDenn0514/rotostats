@@ -29,7 +29,8 @@ custom set via
 this list in \code{\link[=sgp_denominators]{sgp_denominators()}}, \code{\link[=sgp]{sgp()}}, \code{\link[=par]{par()}}, \code{\link[=zaa]{zaa()}}, \code{\link[=zar]{zar()}},
 \code{\link[=pvm]{pvm()}} and \code{\link[=replacement_level]{replacement_level()}}, so include every lower-is-better
 category the league scores (e.g. \code{c("ERA", "WHIP", "L")}).
-\code{\link[=replacement_from_prices]{replacement_from_prices()}} takes no configuration and always uses this list.
+\code{\link[=replacement_from_prices]{replacement_from_prices()}} takes no configuration; it has an
+\code{inverse_categories} argument that replaces this list in the same way.
 }
 \examples{
 inverse_categories()

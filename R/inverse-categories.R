@@ -49,7 +49,8 @@ INVERSE_CATEGORIES <- c(
 #' this list in [sgp_denominators()], [sgp()], [par()], [zaa()], [zar()],
 #' [pvm()] and [replacement_level()], so include every lower-is-better
 #' category the league scores (e.g. `c("ERA", "WHIP", "L")`).
-#' [replacement_from_prices()] takes no configuration and always uses this list.
+#' [replacement_from_prices()] takes no configuration; it has an
+#' `inverse_categories` argument that replaces this list in the same way.
 #'
 #' @return A character vector of category names (all uppercase). The exact
 #'   contents are the package's current starter list; use [league_config()]
