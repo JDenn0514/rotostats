@@ -607,8 +607,15 @@ Otherwise the seed is determined by `seed_method`:
   calibrated from `league_history` data seed the first pass. See
   `spec-replacement-historical-priors.md`.
 
-If the starting positions cannot fill a position (say, most shortstops are listed as `"2B|SS"`),
-the call aborts on pass 1 with `rotostats_error_pool_too_small`.
+**Short starting positions:** the starting positions may leave a position without enough players
+(say, most shortstops are listed as `"2B|SS"`). With `multi_pos = "highest_par"`,
+`fill_short_positions()` moves eligible batters there on pass 1, before any replacement line is
+computed. It moves the fewest players that fill every position, in a chain if needed (an SS taken
+from 2B is replaced by a 3B|2B player), and never leaves another position short. Players their
+starting position has no roster spot for go first, best score first. A message lists the moves.
+If no assignment fills every position, the call aborts with `rotostats_error_pool_too_small`, which
+names the positions where another eligible player would help. `"primary"` and `"custom"` move
+nobody and abort when a position has too few players.
 
 **Replacement level computation uses the same position assignments as player valuation.**
 When `multi_pos = "highest_par"`, the replacement-level player at position P is the Nth-best
