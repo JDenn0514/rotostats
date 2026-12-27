@@ -46,34 +46,12 @@ callers who split the column themselves are affected. Use `.normalize_eligibilit
 
 ---
 
-## 7. `replacement_from_prices()` cannot learn a league's lower-is-better stats
+## 8. Replacement level: open edge case
 
-**Surfaced:** 2026-12-25, in #73 and #93.
+**Surfaced:** 2026-12-25, in the audit PRs. Reproduced on `develop`.
 
-It takes no config and always uses `inverse_categories()`. L, BS, and walks or home
-runs allowed under the plain names `BB` and `HR` therefore count as higher-is-better in
-trimming and positional adjustments. Replacement lines themselves don't depend on
-direction. The help page says so. An `inverse_categories` argument would fix it.
-
----
-
-## 8. Replacement level and `pvm()`: open edge cases
-
-**Surfaced:** 2026-12-25, in the audit PRs. All were reproduced on `develop`.
-
-- **Starting positions that can't fill a position** (#84). When most shortstops are
-  listed as `"1B|SS"`, `replacement_level()` aborts on the first pass with
-  `rotostats_error_pool_too_small`, although moving players would fill the position.
-- **`cliff_method = "fisher_jenks"` has no minimum gap** (#89). It reports a cliff in
-  about half of smooth, normally distributed pools (110 of 200) with
-  `band_width = 6`. Adding a threshold needs a decision.
-- **A stat missing at every position of a side** (#96). `pvm()` then uses a baseline of
-  0. All production of a counting stat counts as above replacement, AVG overstates
-  everyone, and ERA aborts with `rotostats_error_zero_pool`.
 - **Missing-stat advice in `replacement_from_prices()`** (#93). The shared warning says
   "projected for none", but these are actual stats.
-- **Custom rate stats in `zaa(stats, config)`** (#94). Without a `replacement` object
-  there is no way to declare one, so it counts as a counting stat.
 
 ---
 

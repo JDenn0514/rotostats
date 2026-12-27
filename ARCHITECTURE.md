@@ -1344,7 +1344,7 @@ argument was given, `rate_denominators`. The `projections` attribute of
 3. **SP/RP separation**: Role inference always runs; verified by TS-17 to TS-21.
 4. **State-hash cycle detection**: catches period 2 through N and never reports a cycle as convergence; verified by `test-issue-56.R`.
 5. **`max_iter` hard upper bound**: verified by TS-R6-3.
-6. **`rotostats_error_pool_too_small` load-bearing**: abort fires before the loop, or on pass 1 when the starting assignments can't fill a position; DGP defects are fixed in DGP, not estimator.
+6. **`rotostats_error_pool_too_small` load-bearing**: abort fires before the loop, or on pass 1 when the starting assignments can't fill a position (for batters with `multi_pos = "highest_par"`, only when `fill_short_positions()` can't fill every position); DGP defects are fixed in DGP, not estimator.
 
 ### Name-Match Warning Wiring (replacement-name-match-audit-2026-04-17)
 
@@ -1364,8 +1364,6 @@ Both sites use `normalize_player_name()` from `replacement_internal.R`. See `pla
 3. **Options not built yet**: `seed_method = "historical_priors"`, `boundary_rate_method = "sgp_pool"`, `multi_pos = "all"`, `boundary_method = "playing_time"`, `catcher_adjustment_method = "partial_offset"`, any `trim_method`, and `replacement_params$calibration_min_n` abort with `rotostats_error_not_implemented`. The first three have designs in `specs/spec-replacement-historical-priors.md`, `specs/spec-replacement-sgp-pool-rate-method.md`, and `specs/spec-replacement-multi-pos-all.md`.
 
 4. **Cliff detection never runs with the defaults**: it needs `band_width` of 4 or more and at least 16 rostered players at the position, or a lower `cliff_min_n`.
-
-5. **`replacement_from_prices()` takes no config**: it always uses the default lower-is-better list, so L, BS, and pitcher BB or HR under plain names count as higher-is-better in trimming and positional adjustments.
 
 ### Cross-References
 
