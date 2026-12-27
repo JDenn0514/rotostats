@@ -151,6 +151,11 @@ them.
   gap for every method. *Affects:* calls with `band_width` of 4 or more, or a
   lower `cliff_min_n`. Detection never runs with the default settings (#58).
 
+* `replacement_level()` with `cliff_method = "fisher_jenks"` reports a cliff only
+  when the drop is at least `cliff_gap_ratio_threshold` of the band's range. It
+  used to report one in about half of smooth pools. *Affects:* calls that use this
+  method and change the settings so that detection runs (#103).
+
 * `replacement_level(normalize_to_season = TRUE)` scales IP, AB, and the other
   volume columns along with the counting stats, and scales batters to 600 PA when
   `projections` has `PA`. `two_way_players` no longer depends on this argument.
@@ -173,6 +178,12 @@ them.
   the lowest dip. Only players at a position with a slot count toward trimming
   and `calibration_min_n` (#61).
 
+* `replacement_from_prices()` gains `inverse_categories`, which replaces the
+  default lower-is-better list, as in `league_config()`. Before,
+  L, BS, and walks or home runs allowed under the names BB and HR always counted
+  as higher-is-better, so trimming removed the $1 pitchers with the most losses.
+  *Affects:* leagues that score those stats, once they pass the argument (#101).
+
 ### Diagnostics
 
 These do not change values or prices.
@@ -186,6 +197,10 @@ These do not change values or prices.
 
 * `pool_diagnostics$position_sd_ratio` uses only starters for SP and only
   relievers for RP (#57).
+
+* The `replacement_level()` help says that `positional_adjustment_method`,
+  `pos_weight`, and `catcher_adjustment_method` don't affect player values or
+  prices (#109).
 
 ### Tout Wars data
 
@@ -258,6 +273,12 @@ These do not change values or prices.
   as `zaa()`, `zar()`, and `pvm()` do (#51).
 
 * `pvm()`: `cat_pct` rejects negative, missing, and repeated weights (#54).
+
+* `pvm()` aborts with `rotostats_error_no_replacement_stat` when a scored stat has
+  no replacement level at any position. It used to measure the stat from 0. Set
+  `missing_replacement = "zero"` to keep that for counting stats where more is
+  better, or `"omit"` to leave the stat out. With `rate_pool = "fixed_baseline"`,
+  rate stats are measured from `baseline` and don't abort (#104).
 
 * `league_config(league_type = "AL")` and `league_type = "NL"` now actually
   filter the player pool inside `replacement_level()`. Previously the setting
@@ -348,8 +369,18 @@ These do not change values or prices.
 
 ## New features
 
+* `replacement_level()` with `multi_pos = "highest_par"`, the default, moves
+  eligible batters to a position that too few players start at, instead of
+  stopping. It moves as few as possible, never leaves another position short, and
+  says who moved. If a position still can't be filled, the error names the
+  positions to add players at. A position that nobody starts at is filled in the
+  same way; it used to get an `NA` line (#102).
+
 * `sgp()` gains `rate_denominators`, which names the playing-time column behind a
   custom or built-in rate stat, as in `replacement_level()` (#95).
+
+* `zaa()` gains `rate_denominators` too, for calls without a `replacement` object.
+  With one, the `rate_denominators` stored on it are used (#106).
 
 * `dollar_values()` can price leagues that score only batting or only pitching.
   The other side's rostered players cost $1 each (#64).
