@@ -183,9 +183,9 @@
 #' unweighted mean and SD, then multiplied by the player's volume statistic
 #' (such as IP for ERA, AB for AVG or PA for OBP) and re-standardized using the
 #' population SD of those volume-weighted values within the pool. A rate stat
-#' outside that lookup is treated this way only when `replacement`
-#' was built with `rate_denominators` for it; otherwise it counts as a counting
-#' stat.
+#' outside that lookup is treated this way only when `rate_denominators` names its
+#' volume column, here or in the [replacement_level()] call that built
+#' `replacement`; otherwise it counts as a counting stat.
 #'
 #' Counting stats (HR, R, RBI, SB, K, W, SV, HLD, QS, SVHD, etc.) use the
 #' unweighted population mean and SD directly.
@@ -248,6 +248,12 @@
 #'   categories, leaving out any that are 0 or missing for all its rostered
 #'   players.
 #'   Ignored when `category_weight` is supplied.
+#' @param rate_denominators Named character vector or `NULL` (the default).
+#'   Volume column of custom or built-in rate stats, e.g. `c(MyStat = "PA")`, as
+#'   in [replacement_level()]. The column must be in `stats`. Letter case does not
+#'   matter, and names that are not scored are ignored. A lower-is-better custom
+#'   rate must also be in the config's `inverse_categories`. Superseded by the
+#'   ones given to [replacement_level()] when `replacement` is supplied.
 #' @param ... Reserved for future use.
 #'
 #' @return A tibble in the shared layout described in [valuation_output]:
@@ -331,6 +337,7 @@ zaa <- function(
   batter_pool = "positional",
   category_weight = NULL,
   weight_method = "none",
+  rate_denominators = NULL,
   ...
 ) {
   # ---------------------------------------------------------------------------
@@ -385,6 +392,24 @@ zaa <- function(
     )
   }
 
+  if (!is.null(rate_denominators)) {
+    tryCatch(
+      checkmate::assert_character(
+        rate_denominators, names = "named", any.missing = FALSE
+      ),
+      error = function(e) {
+        cli::cli_abort(
+          c(
+            "{.arg rate_denominators} must be a named character vector without missing values.",
+            "i" = "Example: {.code c(MyStat = \"PA\")}"
+          ),
+          class = "rotostats_error_invalid_parameter",
+          call = rlang::caller_env()
+        )
+      }
+    )
+  }
+
   # ---------------------------------------------------------------------------
   # Step V2 — Replacement attribute extraction (when replacement is non-NULL)
   # ---------------------------------------------------------------------------
@@ -424,6 +449,7 @@ zaa <- function(
   if (!is.null(replacement)) {
     working_stats <- projections_from_repl
     working_config <- config_from_repl
+    rate_denominators <- attr(replacement, "rate_denominators")
   } else {
     if (is.null(stats)) {
       cli::cli_abort(
@@ -445,6 +471,9 @@ zaa <- function(
     }
     working_stats <- stats
     working_config <- config
+    if (!is.null(rate_denominators)) {
+      names(rate_denominators) <- toupper(names(rate_denominators))
+    }
 
     # Step V6a — Unrestricted-pool inform
     cli::cli_inform(
@@ -496,7 +525,6 @@ zaa <- function(
   }
 
   # Volume column behind each scored rate stat (e.g. ERA -> IP, OBP -> PA)
-  rate_denominators <- attr(replacement, "rate_denominators")
   rate_vols <- list(
     batter  = .rate_volume_cols(
       toupper(batting_categories), "batter", rate_denominators

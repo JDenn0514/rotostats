@@ -53,7 +53,7 @@ and scarcity analysis; also the internal building block for `zar()`.
 
 ## Formal Definition
 
-`zaa(stats = NULL, config = NULL, replacement = NULL, pitcher_pool = "combined", batter_pool = "positional", category_weight = NULL, weight_method = "none", ...)`
+`zaa(stats = NULL, config = NULL, replacement = NULL, pitcher_pool = "combined", batter_pool = "positional", category_weight = NULL, weight_method = "none", rate_denominators = NULL, ...)`
 
 `config` is a `league_config` object (see `plans/implementation/league-config-impl.md`).
 `config$categories` defines which columns in `stats` are scored categories and drives
@@ -143,8 +143,9 @@ full-season projected totals, so no volume adjustment is needed.
 
 **Rate stats (ERA, WHIP, AVG) — two-step volume-weighted approach.** Every rate stat in
 `rate_stat_denominators()` is treated this way with its own volume column (such as PA for OBP), and
-so is a stat that `replacement_level(rate_denominators = )` declared. Without a `replacement` object
-there is no way to declare one, so a custom rate counts as a counting stat.
+so is a stat that `rate_denominators` declares: the argument of `replacement_level()` when a
+`replacement` object is supplied, else the argument of `zaa()`. A custom rate that is not declared
+counts as a counting stat.
 
 Step 2a — Raw z-score (unweighted mean and SD):
 
@@ -324,6 +325,7 @@ zaa(
   batter_pool     = "positional",
   category_weight = NULL,
   weight_method   = "none",
+  rate_denominators = NULL,
   ...
 )
 ```
@@ -337,6 +339,7 @@ zaa(
 | `batter_pool` | character | no | `"positional"` (default) \| `"combined"`. Controls hitter z-score pool grouping. See Step 2. |
 | `category_weight` | named numeric | no | Manual per-position multipliers applied to `total_zaa` (e.g., `c(SP = 0.8, RP = 0.8)`). Overrides `weight_method` when provided. |
 | `weight_method` | character | no | `"none"` (default) \| `"linear"` \| `"sqrt"`. Auto-computes category-count normalization for `total_zaa`. Ignored when `category_weight` is supplied. |
+| `rate_denominators` | named character | no | Volume column of custom or built-in rate stats, e.g. `c(MyStat = "PA")`. Superseded by the ones stored on `replacement` when it is supplied. |
 
 ### Parameter semantics (default vs explicit)
 
@@ -381,6 +384,12 @@ zaa(
 **Default-path behavior (`missing(weight_method)`):** Value defaults to `"none"`; membership-check validation is skipped because the default is known-valid. No normalization is applied.
 
 **Explicit-path behavior (user supplied):** Must be one of `"none"`, `"linear"`, `"sqrt"`; otherwise aborts with `rotostats_error_invalid_parameter`.
+
+### Parameter: `rate_denominators`
+
+**Default-path behavior (`rate_denominators = NULL`):** Only the stats in `rate_stat_denominators()` and those stored on `replacement` are volume-weighted.
+
+**Explicit-path behavior (user supplied):** Must be a named character vector without missing values; otherwise aborts with `rotostats_error_invalid_parameter`. Letter case does not matter. A named volume column that is absent from `stats` aborts with `rotostats_error_missing_column`. Not used when `replacement` is supplied.
 
 ---
 

@@ -807,6 +807,7 @@ scoring unit (z-scores vs SGP).
 | `batter_pool` | character(1) | No | `"positional"` (default) or `"combined"` |
 | `category_weight` | named numeric | No | Manual multipliers on `total_zaa` per position (or pool label); overrides `weight_method`. A name that matches no player warns |
 | `weight_method` | character(1) | No | `"none"` (default), `"linear"`, or `"sqrt"`; auto-scales `total_zaa` by category-count ratio |
+| `rate_denominators` | named character | No | Volume columns of custom or built-in rate stats. Superseded by the ones stored on `replacement` when it is supplied |
 
 ### Algorithm Sketch
 
@@ -821,7 +822,7 @@ denominator n (not n−1). When `pop_sd = 0` (all identical), `z = 0`. A player
 missing the stat gets `NA`, with one `rotostats_warning_missing_stat` per call.
 Lower-is-better counting stats, such as a declared L, are negated.
 
-#### Rate stats (every stat in `rate_stat_denominators()`, plus stored `rate_denominators`)
+#### Rate stats (every stat in `rate_stat_denominators()`, plus `rate_denominators`)
 
 Step 2a: raw z-score (unweighted):
 ```
@@ -884,7 +885,7 @@ matches `stats` row order when `replacement = NULL`.
 
 | Class | Type | Condition |
 |---|---|---|
-| `rotostats_error_invalid_parameter` | error | `pitcher_pool`, `batter_pool`, or `weight_method` is not a valid choice; or `category_weight` is not a named numeric; or required arg (`stats` or `config`) is missing when `replacement = NULL` |
+| `rotostats_error_invalid_parameter` | error | `pitcher_pool`, `batter_pool`, or `weight_method` is not a valid choice; or `category_weight` is not a named numeric; or `rate_denominators` is not a named character; or required arg (`stats` or `config`) is missing when `replacement = NULL` |
 | `rotostats_error_missing_replacement_attrs` | error | `replacement` is non-NULL but `projections` or `config` attribute is absent |
 | `rotostats_error_stat_units_mismatch` | error | `attr(replacement, "stat_units")` is not `"raw_projected"` |
 | `rotostats_error_not_data_frame` | error | Working stats is not a data frame |

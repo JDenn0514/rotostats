@@ -12,6 +12,7 @@ zaa(
   batter_pool = "positional",
   category_weight = NULL,
   weight_method = "none",
+  rate_denominators = NULL,
   ...
 )
 }
@@ -63,6 +64,13 @@ categories, leaving out any that are 0 or missing for all its rostered
 players.
 Ignored when \code{category_weight} is supplied.}
 
+\item{rate_denominators}{Named character vector or \code{NULL} (the default).
+Volume column of custom or built-in rate stats, e.g. \code{c(MyStat = "PA")}, as
+in \code{\link[=replacement_level]{replacement_level()}}. The column must be in \code{stats}. Letter case does not
+matter, and names that are not scored are ignored. A lower-is-better custom
+rate must also be in the config's \code{inverse_categories}. Superseded by the
+ones given to \code{\link[=replacement_level]{replacement_level()}} when \code{replacement} is supplied.}
+
 \item{...}{Reserved for future use.}
 }
 \value{
@@ -99,9 +107,9 @@ two-step volume-weighted treatment: a raw z-score is computed from the
 unweighted mean and SD, then multiplied by the player's volume statistic
 (such as IP for ERA, AB for AVG or PA for OBP) and re-standardized using the
 population SD of those volume-weighted values within the pool. A rate stat
-outside that lookup is treated this way only when \code{replacement}
-was built with \code{rate_denominators} for it; otherwise it counts as a counting
-stat.
+outside that lookup is treated this way only when \code{rate_denominators} names its
+volume column, here or in the \code{\link[=replacement_level]{replacement_level()}} call that built
+\code{replacement}; otherwise it counts as a counting stat.
 
 Counting stats (HR, R, RBI, SB, K, W, SV, HLD, QS, SVHD, etc.) use the
 unweighted population mean and SD directly.
