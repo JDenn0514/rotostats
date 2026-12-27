@@ -1179,6 +1179,150 @@ compute_par_at_pos <- function(
 
 # ---------------------------------------------------------------------------
 
+# fill_short_positions()
+# Move eligible batters to positions that too few players start at.
+#
+# As few players as possible change position. Filling one position may take a
+# chain (a 1B|SS player goes to SS and a 2B|1B player takes their place), so each
+# step adds the cheapest chain, from a position with a spare player to a short
+# one. That is the successive shortest path algorithm for minimum-cost flow: the
+# result has the fewest moves, and a position stays short only when no assignment
+# fills them all.
+#
+# Among equally short solutions, players outside their starting position's roster
+# spots go first, best score first, and then those inside, worst score first.
+#
+# Args:
+#   assignments  character vector, starting position of each projection row
+#   eligible     list, one per row: active batter positions the row may play
+#   score        numeric ranking score, one per row
+#   n_rostered   named integer vector, players rostered at each batter position
+#
+# Returns: list(assignments, moved, short, linked)
+#   moved   row indices of the players whose position changed
+#   short   named integer vector, players still missing at each position that
+#           can't be filled; empty when all are
+#   linked  positions where another eligible player would help fill `short`
+
+#' @noRd
+fill_short_positions <- function(assignments, eligible, score, n_rostered) {
+  positions <- names(n_rostered)
+  n_pos <- length(positions)
+  outside <- n_pos + 1L # node of the players who are at none of the positions
+  start <- match(assignments, positions, nomatch = outside)
+  at <- start
+  spare <- function() {
+    c(tabulate(at, outside)[seq_len(n_pos)] - unname(n_rostered), Inf)
+  }
+
+  can_move <- which(lengths(eligible) > 0L)
+  if (all(spare() >= 0) || length(can_move) == 0L) {
+    short <- pmax(0, -spare()[seq_len(n_pos)])
+    names(short) <- positions
+    short <- short[short > 0]
+    return(list(
+      assignments = assignments, moved = integer(0L),
+      short = short, linked = names(short)
+    ))
+  }
+
+  # Cost of having a player away from their start: 1, plus a tie-breaker whose
+  # sum over all players stays below 1
+  n <- length(assignments)
+  place <- stats::ave(-score, start, FUN = function(x) {
+    rank(x, ties.method = "first", na.last = TRUE)
+  })
+  surplus <- place > c(n_rostered, 0)[start]
+  preference <- order(order(!surplus, ifelse(surplus, place, -place)))
+  away_cost <- 1 + preference / (n * (n + 1))
+
+  can_play <- t(vapply(
+    eligible, function(e) positions %in% e, logical(n_pos)
+  ))
+  dim(can_play) <- c(n, n_pos)
+
+  # Cheapest player to move between each two nodes: `cost` and `who`
+  move_table <- function() {
+    cost <- matrix(Inf, outside, n_pos)
+    who <- matrix(NA_integer_, outside, n_pos)
+    for (from in seq_len(outside)) {
+      rows <- can_move[at[can_move] == from]
+      for (to in setdiff(seq_len(n_pos), from)) {
+        i <- rows[can_play[rows, to]]
+        if (length(i) > 0L) {
+          change <- away_cost[i] * ((start[i] != to) - (start[i] != from))
+          cost[from, to] <- min(change)
+          who[from, to] <- i[which.min(change)]
+        }
+      }
+    }
+    list(cost = cost, who = who)
+  }
+
+  repeat {
+    room <- spare()
+    if (all(room >= 0)) {
+      break
+    }
+    moves <- move_table()
+
+    # Bellman-Ford from every position that can spare a player. Costs can be
+    # negative (a player moving back), but there is no negative cycle.
+    dist <- ifelse(room > 0, 0, Inf)
+    via <- rep(NA_integer_, outside)
+    for (round in seq_len(outside)) {
+      changed <- FALSE
+      for (from in which(is.finite(dist))) {
+        for (to in seq_len(n_pos)) {
+          d <- dist[from] + moves$cost[from, to]
+          if (d < dist[to] - 1e-12) {
+            dist[to] <- d
+            via[to] <- from
+            changed <- TRUE
+          }
+        }
+      }
+      if (!changed) {
+        break
+      }
+    }
+
+    reachable <- which(room < 0 & is.finite(dist))
+    if (length(reachable) == 0L) {
+      break
+    }
+    to <- reachable[which.min(dist[reachable])]
+    while (!is.na(via[to])) {
+      from <- via[to]
+      at[moves$who[from, to]] <- to
+      to <- from
+    }
+  }
+
+  short <- stats::setNames(pmax(0, -spare()[seq_len(n_pos)]), positions)
+  linked <- short > 0
+  if (any(linked)) {
+    # Walk back over the possible moves into a short position
+    feeds <- is.finite(move_table()$cost[seq_len(n_pos), , drop = FALSE])
+    repeat {
+      more <- linked | rowSums(feeds[, linked, drop = FALSE]) > 0
+      if (identical(more, linked)) {
+        break
+      }
+      linked <- more
+    }
+  }
+
+  moved <- which(at != start)
+  assignments[moved] <- positions[at[moved]]
+  list(
+    assignments = assignments, moved = moved,
+    short = short[short > 0], linked = positions[linked]
+  )
+}
+
+# ---------------------------------------------------------------------------
+
 # reassign_positions()
 # Move multi-eligible batters to the position where their PAR is highest.
 #

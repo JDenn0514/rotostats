@@ -150,8 +150,9 @@ player is worth most over replacement.  Categories are added up in z-score
 units, with rate stats weighted by volume, for either \code{sort_by}.  A move
 that would leave a position with too few players for its roster spots is not
 made.  When players keep displacing each other, gains too small to end that
-are ignored.  \code{"primary"} uses the first listed position that has a slot in the
-league.}
+are ignored.  See the section on short positions for what happens when too
+few players start at a position.  \code{"primary"} uses the first listed position
+that has a slot in the league.}
 
 \item{position_assignments}{Named character vector (\code{player_id} → position)
 or \code{NULL} (default).  Starting positions; \code{multi_pos = "custom"} keeps them
@@ -242,6 +243,21 @@ calculation is repeated until they settle (see \code{max_iter} and \code{tol}).
 \code{catcher_adjustment_method = "partial_offset"}, any \code{trim_method}, and
 \code{replacement_params$calibration_min_n} are planned but not implemented.  They
 stop with an error of class \code{rotostats_error_not_implemented}.
+}
+
+\section{Short positions}{
+
+Too few players may start at a position to fill its roster spots, for example
+when most shortstops are listed as \code{"1B|SS"}.  With
+\code{multi_pos = "highest_par"}, eligible batters are then moved there before the
+first pass: as few as possible, and never so that another position is left
+short.  Players their starting position has no roster spot for go first, best
+first.  A message lists who moved and where.  Later passes can move them again.
+
+If that can't fill every position, the function stops with an error of class
+\code{rotostats_error_pool_too_small}.  \code{multi_pos = "primary"} and \code{"custom"} don't
+move anyone, so they stop with it whenever a position has too few players; a
+position without any player gets an \code{NA} line instead.
 }
 
 \section{Missing stats}{

@@ -127,8 +127,9 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   units, with rate stats weighted by volume, for either `sort_by`.  A move
 #'   that would leave a position with too few players for its roster spots is not
 #'   made.  When players keep displacing each other, gains too small to end that
-#'   are ignored.  `"primary"` uses the first listed position that has a slot in the
-#'   league.
+#'   are ignored.  See the section on short positions for what happens when too
+#'   few players start at a position.  `"primary"` uses the first listed position
+#'   that has a slot in the league.
 #' @param position_assignments Named character vector (`player_id` → position)
 #'   or `NULL` (default).  Starting positions; `multi_pos = "custom"` keeps them
 #'   unchanged and `"primary"` ignores them.  Without them, `"custom"` gives the
@@ -157,6 +158,19 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' `catcher_adjustment_method = "partial_offset"`, any `trim_method`, and
 #' `replacement_params$calibration_min_n` are planned but not implemented.  They
 #' stop with an error of class `rotostats_error_not_implemented`.
+#'
+#' @section Short positions:
+#' Too few players may start at a position to fill its roster spots, for example
+#' when most shortstops are listed as `"1B|SS"`.  With
+#' `multi_pos = "highest_par"`, eligible batters are then moved there before the
+#' first pass: as few as possible, and never so that another position is left
+#' short.  Players their starting position has no roster spot for go first, best
+#' first.  A message lists who moved and where.  Later passes can move them again.
+#'
+#' If that can't fill every position, the function stops with an error of class
+#' `rotostats_error_pool_too_small`.  `multi_pos = "primary"` and `"custom"` don't
+#' move anyone, so they stop with it whenever a position has too few players; a
+#' position without any player gets an `NA` line instead.
 #'
 #' @section Missing stats:
 #' A replacement line is the average of the players around the roster boundary
@@ -908,6 +922,18 @@ replacement_level <- function(
       ]
     }
 
+    # The starting positions may leave a position short
+    if (pass == 1L && multi_pos == "highest_par") {
+      current_assignments[] <- .fill_starting_positions(
+        assignments = unname(current_assignments),
+        eligible = eligible_pos,
+        score = composite_score,
+        n_rostered = config$n_teams * config$roster_slots[active_batter_pos],
+        player_names = projections$PLAYER_NAME,
+        call = call_env
+      )
+    }
+
     # -----------------------------------------------------------------------
     # B. Compute replacement stat line per position
     # -----------------------------------------------------------------------
@@ -966,10 +992,18 @@ replacement_level <- function(
       # Guard: pool must be at least n_rostered_pos
       if (length(pos_indices) < n_rostered_pos) {
         cli::cli_abort(
-          c(
-            "Position {.val {pos}}: only {length(pos_indices)} eligible players but {n_rostered_pos} need to be rostered.",
-            "i" = "Expand the player pool or adjust league configuration."
-          ),
+          if (is_pitcher_pos) {
+            c(
+              "Position {.val {pos}}: only {length(pos_indices)} eligible players but {n_rostered_pos} need to be rostered.",
+              "i" = "Expand the player pool or adjust league configuration."
+            )
+          } else {
+            c(
+              "Position {.val {pos}}: only {length(pos_indices)} players are assigned to it but {n_rostered_pos} need to be rostered.",
+              "i" = "{.code multi_pos = \"{multi_pos}\"} does not move players. Use {.code multi_pos = \"highest_par\"} to fill the position with eligible players.",
+              "i" = "Or assign more players to it with {.code multi_pos = \"custom\"} and {.arg position_assignments}."
+            )
+          },
           class = "rotostats_error_pool_too_small",
           call = call_env
         )
@@ -1866,6 +1900,57 @@ replacement_from_prices <- function(
 # ---------------------------------------------------------------------------
 # Private helpers used only by replacement_level()
 # ---------------------------------------------------------------------------
+
+# Fill starting positions that too few players start at, say who moved, and abort
+# when that is not possible. Arguments as for fill_short_positions().
+#' @noRd
+.fill_starting_positions <- function(
+  assignments,
+  eligible,
+  score,
+  n_rostered,
+  player_names,
+  call
+) {
+  filled <- fill_short_positions(assignments, eligible, score, n_rostered)
+
+  if (length(filled$short) > 0L) {
+    missing <- paste0(names(filled$short), " (", filled$short, " short)")
+    linked <- cli::cli_vec(filled$linked, list("vec-sep2" = " or ", "vec-last" = ", or "))
+    cli::cli_abort(
+      c(
+        "Too few eligible players to fill every batter position.",
+        "x" = "Still short after moving players who can play elsewhere: {missing}.",
+        "i" = "Add {sum(filled$short)} more player{?s} eligible at {linked}, or lower {.arg n_teams} or {.arg roster_slots} in {.fn league_config}."
+      ),
+      class = "rotostats_error_pool_too_small",
+      call = call
+    )
+  }
+
+  moved <- filled$moved
+  if (length(moved) > 0L) {
+    from <- assignments[moved]
+    to <- filled$assignments[moved]
+    who <- paste0(
+      player_names[moved],
+      ifelse(is.na(from), " (had no position)", paste0(" (from ", from, ")"))
+    )
+    lines <- vapply(intersect(names(n_rostered), to), function(pos) {
+      paste0(pos, ": ", paste(who[to == pos], collapse = ", "))
+    }, character(1L))
+    # Player names are data: a brace in one must not be evaluated
+    lines <- gsub("}", "}}", gsub("{", "{{", lines, fixed = TRUE), fixed = TRUE)
+    cli::cli_inform(
+      c(
+        "Moved {length(moved)} player{?s} to fill starting positions that were short.",
+        stats::setNames(lines, rep("*", length(lines))),
+        "i" = "Later passes can move them again. See {.code attr(result, \"position_assignments\")} for final positions."
+      )
+    )
+  }
+  filled$assignments
+}
 
 #' @noRd
 .validate_league_history_inputs <- function(
