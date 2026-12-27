@@ -87,7 +87,11 @@
 #' \code{replacement_params$sp_rp_split_default}; objects saved by a version that
 #' did not record the split use the default, 60 percent SP.  A position whose
 #' line is \code{NA} is left out of that category, for its stat and its slots.
-#' When no position has the stat, the baseline is 0.
+#' When no position with roster slots has the stat, \code{missing_replacement}
+#' says what to do. The baseline of a rate stat under
+#' \code{rate_pool = "fixed_baseline"} is the one in \code{baseline}, so there
+#' only its \code{contrib_[CAT]} column needs the replacement line, and is
+#' \code{NA} without it.
 #'
 #' ## The rostered pool
 #'
@@ -189,6 +193,22 @@
 #'   scored rate stat; values are the fixed reference statistics (e.g.,
 #'   \code{c(ERA = 4.20, WHIP = 1.30, AVG = 0.265)}). Names that are not
 #'   scored categories abort with \code{rotostats_error_category_mismatch}.
+#' @param missing_replacement What to do with a stat that has no replacement
+#'   level at any position, usually because the projections lack it for the
+#'   players near replacement level. See The replacement baseline.
+#'   \itemize{
+#'     \item \code{"error"} (default): abort with
+#'       \code{rotostats_error_no_replacement_stat}, naming the stat.
+#'     \item \code{"zero"}: use 0 as the replacement level, so all production
+#'       counts as above replacement. For counting stats where more is better
+#'       only: a rate stat, or a counting stat where less is better, still
+#'       aborts.
+#'     \item \code{"omit"}: leave the stat out, as \code{\link{zar}} and
+#'       \code{\link{par}} do. Its columns are \code{NA} and it adds nothing to
+#'       \code{total_pvm}. The weights of the other categories don't change, so
+#'       totals are smaller, but \code{\link{dollar_values}} still divides each
+#'       side's whole budget.
+#'   }
 #' @return A tibble in the shared layout described in [valuation_output]:
 #'   `pvm_<CAT>` per scored category, the player's share of the rostered pool,
 #'   then `total_pvm`, the weighted sum of those shares. With
@@ -197,7 +217,8 @@
 #'   Unrostered players' shares are not part of those sums. With
 #'   `include_raw = TRUE`, `contrib_<CAT>` columns (contribution above
 #'   replacement before volume weighting) precede them. Categories of the
-#'   other side are `NA`.
+#'   other side are `NA`, as are those left out by
+#'   `missing_replacement = "omit"`.
 #'
 #'   The attribute `cat_pct` holds the category weights used for `total_pvm`.
 #'
@@ -259,7 +280,8 @@ pvm <- function(
   cat_pct = "auto",
   rate_pool = "ip_weighted",
   sub_replacement = "clip",
-  baseline = NULL
+  baseline = NULL,
+  missing_replacement = c("error", "zero", "omit")
 ) {
   # ---------------------------------------------------------------------------
   # Step V1 — Validate replacement attributes (MUST be first)
@@ -383,6 +405,26 @@ pvm <- function(
         call  = rlang::caller_env()
       )
     }
+  }
+
+  # missing_replacement; the untouched default means its first value
+  valid_missing <- c("error", "zero", "omit")
+  if (identical(missing_replacement, valid_missing)) {
+    missing_replacement <- valid_missing[1L]
+  }
+  if (
+    !is.character(missing_replacement) ||
+      length(missing_replacement) != 1L ||
+      !(missing_replacement %in% valid_missing)
+  ) {
+    cli::cli_abort(
+      c(
+        "{.arg missing_replacement} must be one of {.val {valid_missing}}.",
+        "i" = "You supplied: {.val {missing_replacement}}"
+      ),
+      class = "rotostats_error_invalid_parameter",
+      call  = rlang::caller_env()
+    )
   }
 
   # ---------------------------------------------------------------------------
@@ -659,12 +701,56 @@ pvm <- function(
       if (sum(sw) == 0) {
         RS[cat] <- mean(repl_rows[[cat]], na.rm = TRUE)
       } else if (sum(sw[has_stat]) == 0) {
-        RS[cat] <- 0 # no position has it
+        RS[cat] <- NA_real_ # no position has it
       } else {
         RS[cat] <- sum(repl_rows[[cat]][has_stat] * sw[has_stat]) /
           sum(sw[has_stat])
       }
     }
+  }
+
+  # Stats without a replacement level. Under "fixed_baseline" a rate stat is
+  # measured against `baseline` instead, so it doesn't need one.
+  RS[is.na(RS)] <- NA_real_ # NaN from an empty mean
+  no_level <- scored_cats[is.na(RS)]
+  if (identical(rate_pool, "fixed_baseline")) {
+    no_level <- setdiff(no_level, scored_rate_cats)
+  }
+  # 0 is no baseline for a rate, and nobody can beat it where less is better
+  zero_ok <- setdiff(no_level, c(scored_rate_cats, inverse_cats))
+  unresolved <- switch(
+    missing_replacement,
+    error = no_level,
+    zero = setdiff(no_level, zero_ok),
+    omit = character(0L)
+  )
+  if (length(unresolved) > 0L) {
+    can_zero <- missing_replacement == "error" && length(zero_ok) > 0L
+    cli::cli_abort(
+      c(
+        "No position has a replacement level for {.val {unresolved}}.",
+        "i" = "The projections lack {cli::qty(unresolved)}{?this stat/these stats} for the players near replacement level.",
+        "x" = if (missing_replacement == "zero") {
+          "{.code missing_replacement = \"zero\"} only works for counting stats where more is better."
+        },
+        "i" = "Fill in the projections and run {.fn replacement_level} again.",
+        "i" = "Or set {.code missing_replacement = \"omit\"} to leave {cli::qty(unresolved)}{?it/them} out.",
+        "i" = if (can_zero) {
+          "Or set {.code missing_replacement = \"zero\"} to measure {.val {zero_ok}} from 0."
+        }
+      ),
+      class = "rotostats_error_no_replacement_stat",
+      call  = rlang::caller_env()
+    )
+  }
+  if (missing_replacement == "zero") {
+    RS[zero_ok] <- 0
+  }
+  # Categories that are valued; the others stay NA
+  valued_cats <- if (missing_replacement == "omit") {
+    setdiff(scored_cats, no_level)
+  } else {
+    scored_cats
   }
 
   # ---------------------------------------------------------------------------
@@ -790,7 +876,8 @@ pvm <- function(
   }
 
   # Zero-pool check — must fire before division
-  zero_cats <- scored_cats[!is.finite(Pool) | Pool <= 0]
+  pool_ok   <- is.finite(Pool) & Pool > 0
+  zero_cats <- intersect(scored_cats[!pool_ok], valued_cats)
   if (length(zero_cats) > 0L) {
     cli::cli_abort(
       c(
@@ -812,7 +899,7 @@ pvm <- function(
   pvm_mat <- matrix(NA_real_, nrow = n_valued, ncol = length(scored_cats))
   colnames(pvm_mat) <- scored_cats
 
-  for (cat in scored_cats) {
+  for (cat in valued_cats) {
     pvm_mat[, cat] <- contrib_vol[, cat] / Pool[cat]
   }
 
@@ -829,10 +916,12 @@ pvm <- function(
   # Step 7 — Sum invariant check (mode-aware warning)
   # ---------------------------------------------------------------------------
   pool_pvm <- pvm_mat[in_pool, , drop = FALSE]
-  dev      <- abs(colSums(pmax(pool_pvm, 0), na.rm = TRUE) - 1.0)
+  dev      <- abs(
+    colSums(pmax(pool_pvm[, valued_cats, drop = FALSE], 0), na.rm = TRUE) - 1.0
+  )
 
   if (any(dev > 1e-10)) {
-    bad_cats <- scored_cats[dev > 1e-10]
+    bad_cats <- valued_cats[dev > 1e-10]
     cli::cli_warn(
       c(
         "PVM sum invariant violated for categor{?y/ies}: {.val {bad_cats}}.",
