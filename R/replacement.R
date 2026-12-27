@@ -84,8 +84,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   or `"gap_ratio"`.  How a cliff is found; see the section on cliff
 #'   detection.
 #' @param cliff_gap_ratio_threshold Numeric in `(0, 1)`.  Smallest gap that
-#'   counts as a cliff with `cliff_method = "gap_ratio"`, as a share of the
-#'   band's range (default `0.375`).
+#'   counts as a cliff with `cliff_method = "gap_ratio"` or `"fisher_jenks"`, as
+#'   a share of the band's range (default `0.375`).
 #' @param catcher_adjustment_method Character scalar.  How the catcher's
 #'   positional adjustment is treated.  `"split_pool"` (default): catchers are a
 #'   separate pool, left out of the shift to a zero sum.
@@ -205,7 +205,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'     the band's range.}
 #'   \item{`"fisher_jenks"`}{The best split of the band into two groups, if the
 #'     boundary player is in the better group and someone below the boundary is
-#'     in the worse one.  There is no minimum gap, so it reports cliffs often.}
+#'     in the worse one.  The gap at the split must also be at least
+#'     `cliff_gap_ratio_threshold` times the band's range.}
 #' }
 #'
 #' @section Positional adjustments:
@@ -422,7 +423,7 @@ replacement_level <- function(
   checkmate::assert_choice(boundary_rate_method, "raw_ip")
   checkmate::assert_choice(cliff_method, c("mad", "fisher_jenks", "gap_ratio"))
 
-  if (cliff_method == "gap_ratio") {
+  if (cliff_method %in% c("gap_ratio", "fisher_jenks")) {
     checkmate::assert_number(cliff_gap_ratio_threshold, lower = 0, upper = 1)
   }
 

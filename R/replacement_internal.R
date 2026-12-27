@@ -636,8 +636,8 @@ boundary_band <- function(rows, score, n_rostered, K, cliff_vals, cliff_args) {
 #   cliff_method              character scalar
 #   cliff_threshold           numeric, "mad": smallest gap that counts, in MADs
 #                             (stats::mad(), which already includes 1.4826)
-#   cliff_gap_ratio_threshold numeric, "gap_ratio": smallest gap that counts, as
-#                             a share of the band's range
+#   cliff_gap_ratio_threshold numeric, "gap_ratio" and "fisher_jenks": smallest
+#                             gap that counts, as a share of the band's range
 #   cliff_min_n               integer, minimum values below the boundary
 #
 # Returns: list(cliff_detected, cliff_location, cliff_magnitude)
@@ -670,6 +670,7 @@ detect_cliff <- function(
   if (length(lower) < max(cliff_min_n, 1L) || diff(range(band)) == 0) {
     return(no_cliff)
   }
+  min_range_gap <- cliff_gap_ratio_threshold * diff(range(band))
 
   if (cliff_method == "fisher_jenks") {
     if (!requireNamespace("classInt", quietly = TRUE)) {
@@ -691,6 +692,10 @@ detect_cliff <- function(
     }
     location <- which(lower < split_point)[1L]
     magnitude <- c(boundary, lower)[location] - lower[location]
+    # The best split exists even in a smooth decline
+    if (magnitude < min_range_gap) {
+      return(no_cliff)
+    }
   } else {
     gaps <- -diff(lower)
     min_gap <- if (cliff_method == "mad") {
@@ -698,7 +703,7 @@ detect_cliff <- function(
       mad_val <- stats::mad(band)
       if (mad_val > 0) cliff_threshold * mad_val else Inf
     } else {
-      cliff_gap_ratio_threshold * diff(range(band))
+      min_range_gap
     }
     j <- which(gaps > 0 & gaps >= min_gap)[1L]
     if (is.na(j)) {
