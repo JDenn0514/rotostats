@@ -70,7 +70,8 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' @param positional_adjustment_method Character scalar.
 #'   `"fvarz"` (default), `"sgp"`, `"dollar"`, or `"posblend"`.  Controls
 #'   how scarcity premiums are computed; see the section on positional
-#'   adjustments.
+#'   adjustments.  **Does not affect player values or prices**: it only changes
+#'   `positional_adjustments` in the result, which no valuation function uses.
 #' @param pos_weight Numeric in `[0, 1]` or `NULL`.  Required when
 #'   `positional_adjustment_method = "posblend"`.  0 compares positions with
 #'   their slot-weighted average, 1 with their unweighted average.
@@ -90,6 +91,9 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #'   positional adjustment is treated.  `"split_pool"` (default): catchers are a
 #'   separate pool, left out of the shift to a zero sum.
 #'   `"positional_default"`: treated like any other batter.  `"none"`: 0.
+#'   **Does not affect player values or prices**, for catchers or anyone else:
+#'   it only changes `positional_adjustments` in the result, which no valuation
+#'   function uses.
 #' @param sp_ip_threshold Numeric.  Projected IP from which a pitcher counts as
 #'   an SP (default `100`).  Used for pitchers whose eligibility lists neither SP
 #'   nor RP, when there is no `role` column.  Overrides
@@ -214,7 +218,10 @@ utils::globalVariables(c("PRIMARY_BATTER_SLOTS", "pool_sizes", "sgp"))
 #' player at a position is than the average replacement player on the same side.
 #' **Positive always means scarce, with every method**; for a lower-is-better
 #' category, a higher replacement value is worse.  The adjustments are
-#' informational: [par()], [zar()], [pvm()] and [dollar_values()] do not use them.
+#' informational: [par()], [zar()], [pvm()] and [dollar_values()] do not use them,
+#' so `positional_adjustment_method`, `pos_weight` and `catcher_adjustment_method`
+#' have no effect on prices.  Position scarcity is still priced, because each
+#' player is compared with the replacement line at their own position.
 #'
 #' Each category's gap is put on a common scale, and the premium is the mean over
 #' the categories.  The methods differ in the scale:

@@ -80,7 +80,8 @@ player is at the first listed position that has a slot in the league, unless
 \item{positional_adjustment_method}{Character scalar.
 \code{"fvarz"} (default), \code{"sgp"}, \code{"dollar"}, or \code{"posblend"}.  Controls
 how scarcity premiums are computed; see the section on positional
-adjustments.}
+adjustments.  \strong{Does not affect player values or prices}: it only changes
+\code{positional_adjustments} in the result, which no valuation function uses.}
 
 \item{pos_weight}{Numeric in \verb{[0, 1]} or \code{NULL}.  Required when
 \code{positional_adjustment_method = "posblend"}.  0 compares positions with
@@ -104,7 +105,10 @@ a share of the band's range (default \code{0.375}).}
 \item{catcher_adjustment_method}{Character scalar.  How the catcher's
 positional adjustment is treated.  \code{"split_pool"} (default): catchers are a
 separate pool, left out of the shift to a zero sum.
-\code{"positional_default"}: treated like any other batter.  \code{"none"}: 0.}
+\code{"positional_default"}: treated like any other batter.  \code{"none"}: 0.
+\strong{Does not affect player values or prices}, for catchers or anyone else:
+it only changes \code{positional_adjustments} in the result, which no valuation
+function uses.}
 
 \item{sp_ip_threshold}{Numeric.  Projected IP from which a pitcher counts as
 an SP (default \code{100}).  Used for pitchers whose eligibility lists neither SP
@@ -307,7 +311,10 @@ A positional adjustment (scarcity premium) says how much worse the replacement
 player at a position is than the average replacement player on the same side.
 \strong{Positive always means scarce, with every method}; for a lower-is-better
 category, a higher replacement value is worse.  The adjustments are
-informational: \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}} and \code{\link[=dollar_values]{dollar_values()}} do not use them.
+informational: \code{\link[=par]{par()}}, \code{\link[=zar]{zar()}}, \code{\link[=pvm]{pvm()}} and \code{\link[=dollar_values]{dollar_values()}} do not use them,
+so \code{positional_adjustment_method}, \code{pos_weight} and \code{catcher_adjustment_method}
+have no effect on prices.  Position scarcity is still priced, because each
+player is compared with the replacement line at their own position.
 
 Each category's gap is put on a common scale, and the premium is the mean over
 the categories.  The methods differ in the scale:
