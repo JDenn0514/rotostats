@@ -87,8 +87,8 @@ values of the full band of up to 2K+1 players. No method reports a cliff when th
   Cliff confirmed when the split falls at or below the boundary player: the boundary player is
   in the better group and at least one lower-half player is in the worse one. The gap is
   measured from the next better player, who is the boundary player when the whole lower half is
-  dropped (`j = 1`). There is no minimum gap size, so this method reports cliffs often. Adds
-  `classInt` dependency.
+  dropped (`j = 1`). It must be at least `cliff_gap_ratio_threshold × range(band_values)`,
+  because a best split exists even in a smooth decline. Adds `classInt` dependency.
 - `"gap_ratio"`: `cliff_stat = gap_between_adjacent / range(band_values)`. Non-parametric;
   no dependencies. Cliff threshold is `cliff_gap_ratio_threshold` (default 0.375, range
   0.35–0.40; requires calibration). Exposed as `cliff_gap_ratio_threshold` in return
@@ -370,7 +370,7 @@ replacement_level(
   pos_weight = NULL,                       # numeric 0–1; required when positional_adjustment_method = "posblend"
   boundary_rate_method = "raw_ip",         # "raw_ip" ("sgp_pool" is planned)
   cliff_method = "mad",                    # "mad" | "fisher_jenks" | "gap_ratio"
-  cliff_gap_ratio_threshold = 0.375,       # numeric; used when cliff_method = "gap_ratio"
+  cliff_gap_ratio_threshold = 0.375,       # numeric; used by "gap_ratio" and "fisher_jenks"
   catcher_adjustment_method = "split_pool", # "split_pool" | "positional_default" | "none"
                              #   ("partial_offset" is planned)
   sp_ip_threshold = 100,     # projected IP cutoff for SP/RP inference when role column is absent

@@ -98,8 +98,8 @@ or \code{"gap_ratio"}.  How a cliff is found; see the section on cliff
 detection.}
 
 \item{cliff_gap_ratio_threshold}{Numeric in \verb{(0, 1)}.  Smallest gap that
-counts as a cliff with \code{cliff_method = "gap_ratio"}, as a share of the
-band's range (default \code{0.375}).}
+counts as a cliff with \code{cliff_method = "gap_ratio"} or \code{"fisher_jenks"}, as
+a share of the band's range (default \code{0.375}).}
 
 \item{catcher_adjustment_method}{Character scalar.  How the catcher's
 positional adjustment is treated.  \code{"split_pool"} (default): catchers are a
@@ -296,7 +296,8 @@ reported when the MAD is 0, that is, when over half the band is tied.}
 the band's range.}
 \item{\code{"fisher_jenks"}}{The best split of the band into two groups, if the
 boundary player is in the better group and someone below the boundary is
-in the worse one.  There is no minimum gap, so it reports cliffs often.}
+in the worse one.  The gap at the split must also be at least
+\code{cliff_gap_ratio_threshold} times the band's range.}
 }
 }
 
